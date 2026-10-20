@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import re
 import shutil
 import site
 import socket
@@ -10,9 +11,10 @@ import subprocess
 import sys
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from enum import Enum
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -28,6 +30,75 @@ logger = logging.getLogger(__name__)
 
 class MissingJavaError(RuntimeError):
     """No usable JVM: not on PATH, no Ghidra-bundled JDK, and user did not set a valid JAVA_EXECUTABLE."""
+
+
+class GhidraBusy(RuntimeError):
+    """Another call holds the Py4J mutex (an import, auto-analysis) and this caller chose not to wait."""
+
+
+# Per-thread policy for invoke_java: how long to wait for the mutex (None = as long as it takes)
+# and what to call this work when someone else is kept waiting. Set with java_call_policy().
+_call_policy = threading.local()
+
+# The GUI thread, once the Qt app registers it. It never waits more than a few seconds: behind an
+# hour of auto-analysis the desktop marks the window "not responding" and people kill it.
+_gui_thread_ident: int | None = None
+_GUI_THREAD_WAIT_S = 2.5
+
+# How the busy message names work started from a UI worker thread.
+_THREAD_PHRASES = {
+    "rawview-open": "opening a binary",
+    "rawview-analyze": "auto-analysis",
+    "rawview-diff": "a binary comparison",
+    "rawview-re-autosave": "the crash-recovery autosave",
+    "rawview-prewarm": "Ghidra start-up",
+}
+
+
+def mark_gui_thread() -> None:
+    """Call once from the Qt GUI thread so invoke_java can keep it from blocking."""
+    global _gui_thread_ident
+    _gui_thread_ident = threading.get_ident()
+
+
+@contextmanager
+def java_call_policy(*, label: str, wait_s: float | None) -> Iterator[None]:
+    """Within this block, invoke_java on this thread waits at most ``wait_s`` for the mutex."""
+    prev = (getattr(_call_policy, "label", None), getattr(_call_policy, "wait_s", None))
+    _call_policy.label, _call_policy.wait_s = label, wait_s
+    try:
+        yield
+    finally:
+        _call_policy.label, _call_policy.wait_s = prev
+
+
+def java_error_message(e: BaseException) -> str:
+    """One readable line for an exception that came back over Py4J.
+
+    ``str()`` of a Py4JJavaError is "An error occurred while calling t.openFile." followed by the
+    Java exception and its whole stack: kilobytes for an agent to read and nothing to act on.
+    """
+    kind = type(e).__name__
+    if kind == "Py4JNetworkError":
+        return "Lost the connection to Ghidra's JVM. It may have crashed or run out of memory."
+    text = str(e)
+    if kind != "Py4JJavaError":
+        return text
+    m = re.search(r"\n: ([\w.$]+)(?:: ([^\n]*))?", text)
+    if m is None:
+        return text.splitlines()[0] if text else kind
+    message = (m.group(2) or "").strip()
+    return message or m.group(1).rsplit(".", 1)[-1]
+
+
+def _format_duration(seconds: float) -> str:
+    seconds = int(seconds)
+    if seconds < 60:
+        return f"{seconds} s"
+    minutes = seconds // 60
+    if minutes < 60:
+        return f"{minutes} min"
+    return f"{minutes // 60} h {minutes % 60} min"
 
 
 def _find_py4j_jar() -> Path:
@@ -308,6 +379,8 @@ class GhidraBridgeController:
     _gateway: JavaGateway | None = field(default=None, init=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, init=False)
     _java_call_lock: threading.RLock = field(default_factory=threading.RLock, init=False)
+    # (what it is, monotonic start) of the call holding _java_call_lock, for GhidraBusy messages.
+    _holder: tuple[str, float] | None = field(default=None, init=False)
     _last_error: str | None = field(default=None, init=False)
     _active_py4j_port: int = field(default=0, init=False)
     # Signals the thread that owns the JVM process to let go; see _spawn_owned().
@@ -451,11 +524,57 @@ class GhidraBridgeController:
         return str(target)
 
     def invoke_java(self, fn: Callable[[Any], Any]) -> Any:
-        """Run ``fn(entry_point)`` with exclusive access to the Py4J gateway."""
-        with self._java_call_lock:
+        """
+        Run ``fn(entry_point)`` with exclusive access to the Py4J gateway.
+
+        Waits for the mutex as long as this thread's :func:`java_call_policy` allows (by default
+        for as long as it takes; never more than a few seconds on the GUI thread), then raises
+        :class:`GhidraBusy` naming whatever is holding it.
+        """
+        wait_s = getattr(_call_policy, "wait_s", None)
+        if _gui_thread_ident is not None and threading.get_ident() == _gui_thread_ident:
+            wait_s = _GUI_THREAD_WAIT_S if wait_s is None else min(wait_s, _GUI_THREAD_WAIT_S)
+        if wait_s is None:
+            self._java_call_lock.acquire()
+        elif not self._java_call_lock.acquire(timeout=wait_s):
+            raise GhidraBusy(self._busy_message())
+        # The lock is reentrant: a nested call on the same thread keeps the outer call's label.
+        outermost = self._holder is None
+        if outermost:
+            label = getattr(_call_policy, "label", None)
+            what = (
+                f"the {label} tool"
+                if label
+                else _THREAD_PHRASES.get(threading.current_thread().name, "another Ghidra call")
+            )
+            self._holder = (what, time.monotonic())
+        try:
             if self._gateway is None:
                 raise RuntimeError("Bridge not started")
             return fn(self._gateway.entry_point)
+        finally:
+            if outermost:
+                self._holder = None
+            self._java_call_lock.release()
+
+    def _busy_message(self) -> str:
+        holder = self._holder
+        what, took = "another Ghidra call", ""
+        if holder is not None:
+            what, since = holder
+            took = f" for {_format_duration(time.monotonic() - since)}"
+        try:
+            if "analysis" not in what and self.invoke_java_out_of_band(
+                lambda ep: bool(ep.isAnalysisRunning())
+            ):
+                what += " (Ghidra auto-analysis is running)"
+        except Exception:
+            logger.debug("isAnalysisRunning for busy message", exc_info=True)
+        return (
+            f"RawView is busy: {what} has been running{took}, so this call was not run. "
+            "Analyzing a large binary can take a long time; try again later. Tools that do not "
+            "need Ghidra (get_current_address, notes, memory) still work."
+        )
 
     def invoke_java_out_of_band(self, fn: Callable[[Any], Any]) -> Any:
         """

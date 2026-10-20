@@ -3207,7 +3207,7 @@ public class GhidraBridge {
 
     private void ensureProgram() {
         if (program == null) {
-            throw new IllegalStateException("No program loaded; call openFile first");
+            throw new IllegalStateException("No program is open. Open a binary first (open_file).");
         }
     }
 

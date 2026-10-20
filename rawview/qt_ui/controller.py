@@ -33,6 +33,7 @@ from rawview.ghidra.bridge import (
     GhidraBridgeController,
     MissingJavaError,
     default_java_executable,
+    mark_gui_thread,
 )
 
 logger = logging.getLogger(__name__)
@@ -92,6 +93,8 @@ class RawViewQtController(QObject):
 
     def __init__(self, *, no_agent: bool = False) -> None:
         super().__init__()
+        # Built on the GUI thread; from here on Ghidra calls made on it never wait out an analysis.
+        mark_gui_thread()
         self._no_agent = bool(no_agent)
         self.settings: Settings = load_settings()
         self._bridge: GhidraBridgeController | None = None
@@ -106,6 +109,8 @@ class RawViewQtController(QObject):
         self._claude_session: Any = None
         self._agent_thread: threading.Thread | None = None
         self._agent_start_lock = threading.Lock()
+        # MCP requests, the agent and the prewarm thread can all ask for the bridge at once.
+        self._bridge_start_lock = threading.Lock()
         self._agent_stop_event = threading.Event()
         self._active_program: str = ""
         self._re_autosave_lock = threading.Lock()
@@ -214,6 +219,12 @@ class RawViewQtController(QObject):
     def _ensure_bridge(self) -> None:
         if self._bridge is not None and self._bridge.state == BridgeState.READY:
             return
+        with self._bridge_start_lock:
+            if self._bridge is not None and self._bridge.state == BridgeState.READY:
+                return
+            self._start_bridge_locked()
+
+    def _start_bridge_locked(self) -> None:
         gdir = self.settings.ghidra_install_dir
         if gdir is None:
             raise RuntimeError(

@@ -10,6 +10,7 @@ from typing import Any
 from rawview.agent.long_term_memory import append_agent_memory_text, agent_memory_path, read_agent_memory_text
 from rawview.agent.web_search import perform_web_search
 from rawview.ghidra.api import GhidraAPI
+from rawview.ghidra.bridge import java_call_policy, java_error_message
 
 ToolHandler = Callable[[dict[str, Any], GhidraAPI, Callable[[str], None]], str]
 
@@ -1432,6 +1433,10 @@ def anthropic_tool_list(
     return [t.anthropic_schema() for t in registry.values()]
 
 
+# How long a tool waits for another Ghidra call to finish before reporting RawView as busy.
+_TOOL_BUSY_WAIT_S = 20.0
+
+
 def run_tool(
     name: str,
     arguments_json: str | Mapping[str, Any],
@@ -1448,4 +1453,12 @@ def run_tool(
         inp = json.loads(arguments_json or "{}")
     else:
         inp = dict(arguments_json)
-    return reg[name].handler(inp, api, on_navigate)
+    # A tool that finds Ghidra tied up (auto-analysis can hold it for an hour) answers "busy"
+    # after a short wait instead of hanging the agent with no explanation.
+    with java_call_policy(label=name, wait_s=_TOOL_BUSY_WAIT_S):
+        try:
+            return reg[name].handler(inp, api, on_navigate)
+        except Exception as e:
+            if type(e).__name__.startswith("Py4J"):
+                raise RuntimeError(java_error_message(e)) from e
+            raise
