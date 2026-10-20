@@ -88,11 +88,19 @@ class GhidraAPI:
     def ping(self) -> str:
         return str(self.bridge.invoke_java(lambda ep: ep.ping()))
 
-    def open_file(self, path: str) -> str:
+    def open_file(
+        self, path: str, *, language: str | None = None, base_address: str | None = None
+    ) -> str:
+        """Import ``path``. With ``language``, load it as raw bytes (dumps, firmware) at ``base_address``."""
         # Under the bubblewrap sandbox the JVM cannot see most of the filesystem; this copies the
         # binary somewhere it can when that applies, and is a no-op otherwise.
         usable = self.bridge.stage_path_for_jvm(path)
-        name = self.bridge.invoke_java(lambda ep: ep.openFile(usable))
+        if language:
+            name = self.bridge.invoke_java(
+                lambda ep: ep.openFileRaw(usable, language, base_address or "")
+            )
+        else:
+            name = self.bridge.invoke_java(lambda ep: ep.openFile(usable))
         return str(name)
 
     def run_auto_analysis(self) -> dict[str, Any]:

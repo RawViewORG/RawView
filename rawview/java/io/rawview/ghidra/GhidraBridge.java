@@ -15,6 +15,8 @@ import ghidra.app.plugin.assembler.Assembler;
 import ghidra.app.plugin.assembler.Assemblers;
 import ghidra.app.plugin.core.analysis.AutoAnalysisManager;
 import ghidra.app.util.cparser.C.CParser;
+import ghidra.app.util.opinion.BinaryLoader;
+import ghidra.app.util.opinion.LoadException;
 import ghidra.app.util.parser.FunctionSignatureParser;
 import ghidra.base.project.GhidraProject;
 import ghidra.framework.cmd.BackgroundCommand;
@@ -42,6 +44,9 @@ import ghidra.program.model.listing.FunctionManager;
 import ghidra.program.model.listing.Instruction;
 import ghidra.program.model.listing.InstructionIterator;
 import ghidra.program.model.listing.Listing;
+import ghidra.program.model.lang.Language;
+import ghidra.program.model.lang.LanguageID;
+import ghidra.program.model.lang.LanguageNotFoundException;
 import ghidra.program.model.lang.Register;
 import ghidra.program.model.listing.Program;
 import ghidra.program.model.symbol.Namespace;
@@ -63,6 +68,7 @@ import ghidra.program.model.symbol.SymbolType;
 import ghidra.program.model.symbol.Symbol;
 import ghidra.program.model.symbol.SymbolIterator;
 import ghidra.program.model.symbol.SymbolTable;
+import ghidra.program.util.DefaultLanguageService;
 import ghidra.program.util.GhidraProgramUtilities;
 import ghidra.util.exception.CancelledException;
 import ghidra.util.task.TaskMonitor;
@@ -127,20 +133,92 @@ public class GhidraBridge {
     }
 
     public synchronized String openFile(String path) throws Exception {
-        releaseComparisonProgram();
-        closeCurrentProgramAndProject();
         File bin = new File(path);
-        if (!bin.isFile()) {
-            throw new IllegalArgumentException("Not a file: " + path);
-        }
-        String projectName = "rawview_" + System.currentTimeMillis();
-        ensureProjectBaseDir();
-        ghidraProject = GhidraProject.createProject(projectBaseDir, projectName, false);
+        String projectName = beginImport(bin);
         try {
             program = ghidraProject.importProgram(bin);
         } catch (CancelledException e) {
             throw new RuntimeException(e);
+        } catch (LoadException e) {
+            // No format loader claimed it: a memory dump, firmware, shellcode, or an archive.
+            throw new LoadException("No loader recognises " + bin.getName()
+                    + " (no executable header Ghidra knows). If it is raw code or a memory dump, open it"
+                    + " again with a language such as x86:LE:64:default, and a base address if you know"
+                    + " it. If it is an archive, extract it first.", e);
         }
+        return finishImport(bin, projectName);
+    }
+
+    /**
+     * Imports a file no format loader recognises (a memory dump, firmware, shellcode) as raw bytes in
+     * the given language, rebased when the caller knows where the bytes lived so absolute addresses
+     * inside the dump line up.
+     *
+     * @param languageId Ghidra language id, e.g. {@code x86:LE:64:default}
+     * @param baseAddress address of the first byte, e.g. {@code 0x180000000}; empty for 0
+     */
+    public synchronized String openFileRaw(String path, String languageId, String baseAddress)
+            throws Exception {
+        Language language;
+        try {
+            language = DefaultLanguageService.getLanguageService()
+                    .getLanguage(new LanguageID(languageId.trim()));
+        } catch (LanguageNotFoundException e) {
+            throw new IllegalArgumentException("Unknown language '" + languageId + "'. Use a Ghidra"
+                    + " language id such as x86:LE:64:default, x86:LE:32:default, ARM:LE:32:v8 or"
+                    + " AARCH64:LE:64:v8A.");
+        }
+        Address base = null;
+        String baseText = baseAddress == null ? "" : baseAddress.trim();
+        if (!baseText.isEmpty()) {
+            if (baseText.startsWith("0x") || baseText.startsWith("0X")) {
+                baseText = baseText.substring(2);
+            }
+            try {
+                base = language.getAddressFactory().getDefaultAddressSpace().getAddress(baseText);
+            } catch (Exception e) {
+                base = null;
+            }
+            if (base == null) {
+                throw new IllegalArgumentException("Bad base address '" + baseAddress + "'; use hex,"
+                        + " e.g. 0x180000000.");
+            }
+        }
+        File bin = new File(path);
+        String projectName = beginImport(bin);
+        try {
+            program = ghidraProject.importProgram(bin, BinaryLoader.class, language,
+                    language.getDefaultCompilerSpec());
+        } catch (CancelledException e) {
+            throw new RuntimeException(e);
+        }
+        if (program != null && base != null) {
+            int txId = program.startTransaction("Set base address");
+            boolean commit = false;
+            try {
+                program.setImageBase(base, true);
+                commit = true;
+            } finally {
+                program.endTransaction(txId, commit);
+            }
+        }
+        return finishImport(bin, projectName);
+    }
+
+    /** Closes whatever is open and creates the fresh project an import goes into; returns its name. */
+    private String beginImport(File bin) throws Exception {
+        releaseComparisonProgram();
+        closeCurrentProgramAndProject();
+        if (!bin.isFile()) {
+            throw new IllegalArgumentException("Not a file: " + bin.getPath());
+        }
+        String projectName = "rawview_" + System.currentTimeMillis();
+        ensureProjectBaseDir();
+        ghidraProject = GhidraProject.createProject(projectBaseDir, projectName, false);
+        return projectName;
+    }
+
+    private String finishImport(File bin, String projectName) {
         if (program == null) {
             throw new IllegalStateException("importProgram returned null");
         }

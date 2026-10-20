@@ -126,13 +126,18 @@ def _build_registry(
             run_aa = run_aa.strip().lower() in ("1", "true", "yes", "on")
         else:
             run_aa = bool(run_aa)
-        name = api.open_file(path)
+        language = str(inp.get("language") or "").strip() or None
+        base_address = str(inp.get("base_address") or "").strip() or None
+        name = api.open_file(path, language=language, base_address=base_address)
         analysis: dict[str, Any] = {}
         if run_aa:
             analysis = api.run_auto_analysis()
         if emit_fn is not None:
             emit_fn("ghidra_shell_refresh", {"program": name})
         out: dict[str, Any] = {"program": name, "path": path, "run_auto_analysis": run_aa}
+        if language:
+            out["language"] = language
+            out["base_address"] = base_address or "0"
         if run_aa:
             out["functions"] = analysis.get("functions")
             out["analysis_cancelled"] = bool(analysis.get("cancelled"))
@@ -509,7 +514,10 @@ def _build_registry(
                 "then call run_auto_analysis yourself). Use when the user supplies a path or wants to switch binaries. "
                 "If they are using the **batch analysis queue** in the File dock, prefer **`analysis_batch_open_next`** "
                 "or **`analysis_batch_open_index`** (after `analysis_batch_status`) so queue indices stay aligned. "
-                "Do not use for re-analyzing an already loaded image without a new path (use run_auto_analysis)."
+                "Do not use for re-analyzing an already loaded image without a new path (use run_auto_analysis). "
+                "For a file with no executable header (a memory dump, firmware, shellcode), pass `language` to "
+                "load it as raw bytes, plus `base_address` when you know where it was mapped. Auto-analysis of "
+                "a large binary can take an hour; other Ghidra tools report RawView as busy until it finishes."
             ),
             parameters_schema={
                 "type": "object",
@@ -521,6 +529,18 @@ def _build_registry(
                     "run_auto_analysis": {
                         "type": "boolean",
                         "description": "If true (default), run Ghidra auto-analysis after import. If false, import only.",
+                    },
+                    "language": {
+                        "type": "string",
+                        "description": (
+                            "Load as raw bytes in this Ghidra language instead of detecting the format, e.g. "
+                            "x86:LE:64:default, x86:LE:32:default, ARM:LE:32:v8, AARCH64:LE:64:v8A. Only for "
+                            "files no loader recognises."
+                        ),
+                    },
+                    "base_address": {
+                        "type": "string",
+                        "description": "With language: address of the first byte, in hex (e.g. 0x180000000). Default 0.",
                     },
                 },
                 "required": ["path"],
