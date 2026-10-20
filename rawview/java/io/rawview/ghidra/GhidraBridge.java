@@ -1212,8 +1212,8 @@ public class GhidraBridge {
 
     /**
      * Parses a byte pattern into {@code {bytes, mask}}. Accepts whitespace- or comma-separated hex pairs,
-     * an unseparated hex run, a {@code 0x}/{@code \\x} prefix per byte, and {@code ??} / {@code ..} / {@code *}
-     * wildcards (mask byte 0).
+     * an unseparated hex run, a {@code 0x}/{@code \\x} prefix per byte, {@code ??} / {@code ..} / {@code *}
+     * wildcards (mask byte 0), and half-byte wildcards such as {@code E?} or {@code ?7}.
      */
     private static byte[][] parseBytePattern(String pattern) {
         String p = pattern == null ? "" : pattern.trim();
@@ -1244,14 +1244,13 @@ public class GhidraBridge {
                     mask.add((byte) 0);
                     continue;
                 }
-                int v;
-                try {
-                    v = Integer.parseInt(pair, 16);
-                } catch (NumberFormatException e) {
+                int hi = nibble(pair.charAt(0));
+                int lo = nibble(pair.charAt(1));
+                if (hi == -2 || lo == -2) {
                     throw new IllegalArgumentException("not a hex byte: '" + pair + "'");
                 }
-                bytes.add((byte) v);
-                mask.add((byte) 0xff);
+                bytes.add((byte) (((hi < 0 ? 0 : hi) << 4) | (lo < 0 ? 0 : lo)));
+                mask.add((byte) ((hi < 0 ? 0 : 0xf0) | (lo < 0 ? 0 : 0x0f)));
             }
         }
         byte[] outBytes = new byte[bytes.size()];
@@ -1261,6 +1260,15 @@ public class GhidraBridge {
             outMask[i] = mask.get(i);
         }
         return new byte[][] {outBytes, outMask};
+    }
+
+    /** Hex digit value, -1 for a half-byte wildcard ({@code ?} or {@code .}), -2 for anything else. */
+    private static int nibble(char c) {
+        if (c == '?' || c == '.') {
+            return -1;
+        }
+        int v = Character.digit(c, 16);
+        return v < 0 ? -2 : v;
     }
 
     private static boolean isWildcardToken(String token) {

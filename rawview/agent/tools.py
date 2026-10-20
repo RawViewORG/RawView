@@ -834,14 +834,15 @@ def _build_registry(
             description=(
                 "Search all program memory for a byte pattern and return every match, each with the "
                 'containing function and memory block. Hex bytes with or without separators ("48 89 E5" '
-                'or "4889e5"), and "??" matches any byte, so signatures with wildcards work directly.'
+                'or "4889e5"), "??" matches any byte and "E?" or "?7" match half a byte, so signatures with '
+                "wildcards work directly."
             ),
             parameters_schema={
                 "type": "object",
                 "properties": {
                     "pattern": {
                         "type": "string",
-                        "description": 'Hex bytes, "??" for a wildcard byte, e.g. "48 8B ?? ?? E8".',
+                        "description": 'Hex bytes, "??" for any byte, "E?" for any low nibble, e.g. "48 8B ?? ?? E8".',
                     },
                     "max_matches": {
                         "type": "integer",
