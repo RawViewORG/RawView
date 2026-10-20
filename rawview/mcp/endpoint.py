@@ -50,11 +50,13 @@ class RawViewMcpEndpoint:
         list_tools: Callable[[], list[dict[str, Any]]],
         call_tool: Callable[[str, dict[str, Any]], str],
         status: Callable[[], dict[str, Any]],
+        cancel_analysis: Callable[[], dict[str, Any]] | None = None,
         port: int = 0,
     ) -> None:
         self._list_tools = list_tools
         self._call_tool = call_tool
         self._status = status
+        self._cancel_analysis = cancel_analysis
         self._requested_port = int(port)
         self._token = secrets.token_urlsafe(32)
         self._server: ThreadingHTTPServer | None = None
@@ -164,6 +166,16 @@ def _make_handler(endpoint: RawViewMcpEndpoint) -> type[BaseHTTPRequestHandler]:
 
         def do_POST(self) -> None:
             if not self._authorized():
+                return
+            if self.path == "/mcp/cancel":
+                # The client gave up on an open/analyze/compare call; stop the analysis it started
+                # rather than let it hold Ghidra for another hour.
+                try:
+                    result = endpoint._cancel_analysis() if endpoint._cancel_analysis else {"ok": False}
+                except Exception as e:
+                    logger.debug("MCP cancel failed", exc_info=True)
+                    result = {"ok": False, "error": str(e)[:300]}
+                self._send(result)
                 return
             if self.path != "/mcp/call":
                 self._reject(404, "no such path")

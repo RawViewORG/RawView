@@ -1033,6 +1033,11 @@ class RawViewQtController(QObject):
             lambda: self._current_address,
         )
 
+    def _mcp_cancel_analysis(self) -> dict[str, Any]:
+        if self._api is None:
+            return {"ok": False, "reason": "no_bridge"}
+        return self._api.cancel_analysis()
+
     def _mcp_status(self) -> dict[str, Any]:
         return {
             "program": self._active_program,
@@ -1054,6 +1059,7 @@ class RawViewQtController(QObject):
                 list_tools=self._mcp_list_tools,
                 call_tool=self._mcp_call_tool,
                 status=self._mcp_status,
+                cancel_analysis=self._mcp_cancel_analysis,
                 port=self.settings.rawview_mcp_port,
             )
             port = endpoint.start()
