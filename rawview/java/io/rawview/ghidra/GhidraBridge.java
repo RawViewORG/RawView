@@ -1644,14 +1644,26 @@ public class GhidraBridge {
         long started = System.currentTimeMillis();
         int txId = comparisonProgram.startTransaction("Analyze comparison");
         boolean commit = false;
+        AutoAnalysisManager mgr = AutoAnalysisManager.getAnalysisManager(comparisonProgram);
+        // Same cancellable monitor as runAutoAnalysis: a large second binary can take as long to
+        // analyze as the first, and cancelAnalysis has to be able to stop it.
+        File progressFile = new File(projectBaseDir, ".rawview_analysis_progress.json");
+        AnalysisProgressMonitor monitor =
+                new AnalysisProgressMonitor(progressFile, () -> readActiveCommandDetail(mgr));
+        activeAnalysisMonitor = monitor;
         try {
-            AutoAnalysisManager mgr = AutoAnalysisManager.getAnalysisManager(comparisonProgram);
             mgr.initializeOptions();
             mgr.reAnalyzeAll(null);
-            mgr.startAnalysis(TaskMonitor.DUMMY);
+            mgr.startAnalysis(monitor);
+            if (monitor.isCancelled()) {
+                return "{\"ok\":false,\"error\":\"analysis_cancelled\",\"seconds\":"
+                        + ((System.currentTimeMillis() - started) / 1000) + "}";
+            }
             GhidraProgramUtilities.markProgramAnalyzed(comparisonProgram);
             commit = true;
         } finally {
+            activeAnalysisMonitor = null;
+            monitor.clearFile();
             comparisonProgram.endTransaction(txId, commit);
         }
         return "{\"ok\":true,\"seconds\":" + ((System.currentTimeMillis() - started) / 1000)
