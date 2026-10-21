@@ -235,12 +235,9 @@ def _safe_handle(message: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def _version() -> str:
-    try:
-        from importlib.metadata import version
+    from rawview import __version__
 
-        return version("rawview")
-    except Exception:  # noqa: BLE001 - a missing dist is not worth failing a handshake over
-        return "0"
+    return __version__
 
 
 class _Session:

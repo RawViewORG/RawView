@@ -23,13 +23,15 @@ if not _entry.is_file():
 
 _is_macos = sys.platform == "darwin"
 
+# pyproject.toml is the one place a release sets the version (release.yml checks the tag against it).
 _version = "0.0.0"
-for _init in (REPO_ROOT / "rawview" / "__init__.py", REPO_ROOT / "build" / "lib" / "rawview" / "__init__.py"):
-    if _init.is_file():
-        for _line in _init.read_text(encoding="utf-8").splitlines():
-            if _line.startswith("__version__"):
-                _version = _line.split("=", 1)[1].strip().strip('"\'')
-                break
+_in_project = False
+for _line in (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8").splitlines():
+    _s = _line.strip()
+    if _s.startswith("["):
+        _in_project = _s == "[project]"
+    elif _in_project and _s.startswith("version") and "=" in _s:
+        _version = _s.split("=", 1)[1].strip().strip('"\'')
         break
 
 _res = REPO_ROOT / "rawview" / "qt_ui" / "resources"
@@ -38,6 +40,11 @@ if not _res.is_dir():
 datas = []
 if _res.is_dir():
     datas.append((str(_res), "rawview/qt_ui/resources"))
+# A frozen app has neither pyproject.toml nor dist metadata; rawview.__version__ reads this instead.
+_stamp_dir = REPO_ROOT / "build" / "version_stamp"
+_stamp_dir.mkdir(parents=True, exist_ok=True)
+(_stamp_dir / "VERSION").write_text(_version + "\n", encoding="utf-8")
+datas.append((str(_stamp_dir / "VERSION"), "rawview"))
 binaries: list = []
 # py4j ships the JVM client JAR under <prefix>/share/py4j (not inside site-packages/py4j).
 # PyInstaller does not pick that up automatically, so Ghidra JVM boot fails without this.
