@@ -6,10 +6,11 @@ import json
 import re
 import time
 import uuid
+from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer, QUrl
-from PySide6.QtGui import QDesktopServices, QTextCursor
+from PySide6.QtCore import Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut, QTextCursor
 from PySide6.QtWidgets import (
     QComboBox,
     QHBoxLayout,
@@ -18,10 +19,10 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
-    QSizePolicy,
     QSplitter,
     QTabWidget,
     QTextBrowser,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -58,6 +59,22 @@ def _atomic_write_json(path: Path, payload: dict[str, object]) -> None:
     tmp.replace(path)
 
 
+def _read_note(path: Path) -> str:
+    """A note's text. Notes are UTF-8, but one saved by another editor must not stop the dock loading."""
+    return path.read_text(encoding="utf-8", errors="replace")
+
+
+def _note_title(path: Path, text: str) -> str:
+    """The first Markdown heading, which is what the note is called; the file stem otherwise."""
+    for line in text.splitlines()[:40]:
+        s = line.strip()
+        if s.startswith("#"):
+            title = s.lstrip("#").strip()
+            if title:
+                return title if len(title) <= 28 else title[:27] + "..."
+    return path.stem
+
+
 def _read_session_file() -> dict[str, object] | None:
     p = recovery_session_path()
     if not p.is_file():
@@ -70,20 +87,23 @@ def _read_session_file() -> dict[str, object] | None:
 
 
 class _WorkEditor(QWidget):
+    saved = Signal()
+    title_changed = Signal(str)
+
     def __init__(self, path: Path, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._path = path
         self._edit = QPlainTextEdit()
-        self._edit.setPlaceholderText("Write findings here (Markdown). Use the toolbar to insert syntax.")
+        self._edit.setPlaceholderText("Markdown. The first heading names the tab.")
         if path.is_file():
-            self._edit.setPlainText(path.read_text(encoding="utf-8"))
+            self._edit.setPlainText(_read_note(path))
+        self._title = _note_title(path, self._edit.toPlainText())
         self._dirty = False
         self._edit.textChanged.connect(self._mark_dirty)
         self._edit.textChanged.connect(self._schedule_preview_update)
 
         self._preview = QTextBrowser()
         self._preview.setOpenExternalLinks(True)
-        self._preview.setPlaceholderText("Rendered Markdown preview")
         self._preview.setMinimumHeight(80)
 
         self._split = QSplitter(Qt.Orientation.Vertical)
@@ -93,9 +113,9 @@ class _WorkEditor(QWidget):
         self._split.setStretchFactor(1, 2)
 
         self._view_mode = QComboBox()
-        self._view_mode.addItem("Split (edit + preview)", "split")
-        self._view_mode.addItem("Editor only", "edit")
-        self._view_mode.addItem("Preview only", "preview")
+        self._view_mode.addItem("Edit and preview", "split")
+        self._view_mode.addItem("Edit", "edit")
+        self._view_mode.addItem("Preview", "preview")
         self._view_mode.setCurrentIndex(0)
         self._view_mode.currentIndexChanged.connect(self._apply_view_mode)
 
@@ -105,23 +125,34 @@ class _WorkEditor(QWidget):
         self._preview_timer.timeout.connect(self._update_preview)
 
         bar = QHBoxLayout()
-        for label, fn in (
-            ("Bold", self._wrap_bold),
-            ("Italic", self._wrap_italic),
-            ("Code", self._wrap_code),
-            ("H1", lambda: self._heading("# ")),
-            ("H2", lambda: self._heading("## ")),
-            ("Bullet", self._bullet),
-            ("Number", self._numbered),
-            ("Link", self._link),
+        bar.setSpacing(2)
+        for label, tip, keys, fn in (
+            ("B", "Bold", "Ctrl+B", self._wrap_bold),
+            ("I", "Italic", "Ctrl+I", self._wrap_italic),
+            ("</>", "Inline code", "Ctrl+E", self._wrap_code),
+            ("H1", "Heading", "", lambda: self._heading("# ")),
+            ("H2", "Subheading", "", lambda: self._heading("## ")),
+            ("•", "Bullet list", "", self._bullet),
+            ("1.", "Numbered list", "", self._numbered),
+            ("Link", "Link", "Ctrl+K", self._link),
         ):
-            b = QPushButton(label)
-            b.setAutoDefault(False)
-            b.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+            b = QToolButton()
+            b.setText(label)
+            b.setToolTip(f"{tip} ({keys})" if keys else tip)
+            b.setAutoRaise(True)
             b.clicked.connect(fn)
             bar.addWidget(b)
+            if keys:
+                sc = QShortcut(QKeySequence(keys), self._edit)
+                sc.setContext(Qt.ShortcutContext.WidgetShortcut)
+                sc.activated.connect(fn)
+        bold = bar.itemAt(0).widget().font()
+        bold.setBold(True)
+        bar.itemAt(0).widget().setFont(bold)
+        italic = bar.itemAt(1).widget().font()
+        italic.setItalic(True)
+        bar.itemAt(1).widget().setFont(italic)
         bar.addStretch(1)
-        bar.addWidget(QLabel("View:"))
         bar.addWidget(self._view_mode)
 
         vl = QVBoxLayout(self)
@@ -141,7 +172,15 @@ class _WorkEditor(QWidget):
 
     def _update_preview(self) -> None:
         md = self._edit.toPlainText()
-        self._preview.setMarkdown(md)
+        if self._preview.isVisible() or not self._preview.toPlainText():
+            self._preview.setMarkdown(md)
+        title = _note_title(self._path, md)
+        if title != self._title:
+            self._title = title
+            self.title_changed.emit(title)
+
+    def title(self) -> str:
+        return self._title
 
     def _apply_view_mode(self) -> None:
         mode = self._view_mode.currentData()
@@ -197,22 +236,26 @@ class _WorkEditor(QWidget):
         self._dirty = False
 
     def _save_if_dirty(self) -> None:
-        if not self._dirty:
-            return
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        self._path.write_text(self._edit.toPlainText(), encoding="utf-8")
-        self._mark_clean()
+        if self._dirty:
+            self.save_now()
 
     def save_now(self) -> None:
         self._save_timer.stop()
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        self._path.write_text(self._edit.toPlainText(), encoding="utf-8")
+        try:
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            self._path.write_text(self._edit.toPlainText(), encoding="utf-8")
+        except OSError:
+            return  # stays dirty; the recovery snapshot still holds the text
         self._mark_clean()
+        self.saved.emit()
+
+    def is_dirty(self) -> bool:
+        return self._dirty
 
     def reload_from_disk(self) -> None:
         if self._path.is_file():
             self._edit.blockSignals(True)
-            self._edit.setPlainText(self._path.read_text(encoding="utf-8"))
+            self._edit.setPlainText(_read_note(self._path))
             self._edit.blockSignals(False)
         self._mark_clean()
         self._update_preview()
@@ -270,13 +313,21 @@ class _WorkEditor(QWidget):
 
 
 class WorkDockPanel(QWidget):
-    """Tabbed markdown notes with recovery autosave (separate from normal .md writes)."""
+    """
+    Tabbed Markdown notes in the user data ``work/`` folder.
+
+    Each tab saves to its own .md file shortly after typing stops. Separately, a recovery snapshot
+    of every open tab is written every few seconds; after a crash it can bring back text that had
+    not reached its file yet. The same snapshot, written on a clean exit, records which tabs were
+    open, so a tab closed by the user stays closed next time (its file is kept on disk).
+    """
 
     RECOVERY_VERSION = 1
     AUTOSAVE_INTERVAL_MS = 2500
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self._shutting_down = False
         self._tabs = QTabWidget()
         self._tabs.setTabsClosable(True)
         self._tabs.setMovable(True)
@@ -290,38 +341,42 @@ class WorkDockPanel(QWidget):
         self._btn_new = QPushButton("New note")
         self._btn_new.setAutoDefault(False)
         self._btn_new.clicked.connect(self._new_tab)
-        self._btn_open_folder = QPushButton("Open work folder")
-        self._btn_open_folder.setToolTip("Open the Work notes directory in your file manager.")
-        self._btn_open_folder.setAutoDefault(False)
-        self._btn_open_folder.clicked.connect(self._open_work_folder)
-        self._btn_save = QPushButton("Save notes to disk")
-        self._btn_save.setToolTip("Writes every open tab to its .md file immediately (normal save).")
-        self._btn_save.setAutoDefault(False)
-        self._btn_save.clicked.connect(self._explicit_save_all)
-        self._btn_delete = QPushButton("Delete note…")
-        self._btn_delete.setToolTip("Delete the current tab’s .md file from disk and close the tab.")
+        self._btn_open = QPushButton("Open...")
+        self._btn_open.setToolTip("Open a note from the work folder that is not in a tab.")
+        self._btn_open.setAutoDefault(False)
+        self._btn_open.clicked.connect(self._show_open_menu)
+        self._btn_delete = QPushButton("Delete...")
+        self._btn_delete.setToolTip("Delete this note's file. Closing the tab instead keeps the file.")
         self._btn_delete.setAutoDefault(False)
         self._btn_delete.clicked.connect(self._delete_current_tab)
+        self._btn_open_folder = QPushButton("Folder")
+        self._btn_open_folder.setToolTip(f"Open the work folder ({work_notes_dir()}) in your file manager.")
+        self._btn_open_folder.setAutoDefault(False)
+        self._btn_open_folder.clicked.connect(self._open_work_folder)
+        self._saved = QLabel("")
+        self._saved.setProperty("role", "hint")
+        self._saved.setToolTip("Notes save automatically a moment after you stop typing.")
+        self._saved_timer = QTimer(self)  # owned by the panel, so it cannot fire after it is gone
+        self._saved_timer.setSingleShot(True)
+        self._saved_timer.setInterval(2500)
+        self._saved_timer.timeout.connect(self._saved.clear)
 
         top = QHBoxLayout()
         top.addWidget(self._btn_new)
-        top.addWidget(self._btn_open_folder)
-        top.addWidget(self._btn_save)
+        top.addWidget(self._btn_open)
         top.addWidget(self._btn_delete)
+        top.addWidget(self._btn_open_folder)
         top.addStretch(1)
-        self._hint = QLabel(
-            "Close a tab (×) to remove it from the workspace - the .md file stays on disk. "
-            "Use Delete note to remove the file. Notes live in the RawView user data work/ folder; "
-            f"crash recovery every {self.AUTOSAVE_INTERVAL_MS // 1000}s in work_recovery."
-        )
-        self._hint.setStyleSheet("color: #7f849c; font-size: 11px;")
-        self._hint.setWordWrap(True)
-        top.addWidget(self._hint, stretch=1)
+        top.addWidget(self._saved)
 
         vl = QVBoxLayout(self)
         vl.setContentsMargins(4, 4, 4, 4)
         vl.addLayout(top)
         vl.addWidget(self._tabs, stretch=1)
+
+        save_all = QShortcut(QKeySequence.StandardKey.Save, self)
+        save_all.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        save_all.activated.connect(self._explicit_save_all)
 
         self._recovery_timer = QTimer(self)
         self._recovery_timer.setInterval(self.AUTOSAVE_INTERVAL_MS)
@@ -333,45 +388,72 @@ class WorkDockPanel(QWidget):
         QTimer.singleShot(0, self._try_restore_or_default)
 
     def _on_tab_changed(self, _index: int) -> None:
-        self._write_recovery_snapshot(clean_shutdown=False)
+        if not self._shutting_down:
+            self._write_recovery_snapshot(clean_shutdown=False)
 
     def _try_restore_or_default(self) -> None:
         data = _read_session_file()
         if data and data.get("clean_shutdown"):
-            try:
-                recovery_session_path().unlink(missing_ok=True)
-            except OSError:
-                pass
-            data = None
-
-        recovered = False
-        if data and not data.get("clean_shutdown"):
+            # A clean exit: the files are up to date, and the snapshot says which tabs were open.
+            self._open_tabs_from_snapshot(data)
+            return
+        if data:
             notes = data.get("notes")
-            if isinstance(notes, list) and notes:
-                reply = QMessageBox.question(
-                    self.window() or self,
-                    "Recover notes?",
-                    "RawView found a crash-recovery snapshot from a previous run (the app may have closed "
-                    "without a clean shutdown).\n\n"
-                    "Restore your Work tabs from that autosave?\n\n"
-                    "Choose No to discard the snapshot and load notes from the work folder as usual.",
-                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                    QMessageBox.StandardButton.Yes,
-                )
-                if reply == QMessageBox.StandardButton.Yes:
+            if isinstance(notes, list) and notes and self._snapshot_differs_from_disk(notes):
+                box = QMessageBox(self.window() or self)
+                box.setWindowTitle("Restore notes?")
+                box.setIcon(QMessageBox.Icon.Question)
+                box.setText("RawView did not shut down cleanly, and some note edits had not been saved.")
+                box.setInformativeText("Restore the notes as they were a few seconds before it closed?")
+                restore = box.addButton("Restore", QMessageBox.ButtonRole.AcceptRole)
+                box.addButton("Keep saved versions", QMessageBox.ButtonRole.RejectRole)
+                box.setDefaultButton(restore)
+                box.exec()
+                if box.clickedButton() is restore:
                     self._restore_from_session(data)
-                    recovered = True
-                try:
-                    recovery_session_path().unlink(missing_ok=True)
-                except OSError:
-                    pass
+                    return
+            self._open_tabs_from_snapshot(data)
+            return
+        self._load_existing_or_default()
 
-        if not recovered:
+    @staticmethod
+    def _snapshot_differs_from_disk(notes: list[object]) -> bool:
+        """Only ask about recovery when it would actually bring back something."""
+        wd = work_notes_dir()
+        for entry in notes:
+            if not isinstance(entry, dict):
+                continue
+            path = wd / Path(str(entry.get("path", ""))).name
+            try:
+                on_disk = _read_note(path) if path.is_file() else None
+            except OSError:
+                on_disk = None
+            if on_disk != str(entry.get("text", "")):
+                return True
+        return False
+
+    def _open_tabs_from_snapshot(self, data: dict[str, object]) -> None:
+        wd = work_notes_dir()
+        notes = data.get("notes")
+        opened = 0
+        if isinstance(notes, list):
+            for entry in notes:
+                if not isinstance(entry, dict):
+                    continue
+                path = wd / Path(str(entry.get("path", ""))).name
+                if path.suffix == ".md" and path.is_file():
+                    ed = self._add_tab_for_path(path, set_current=False)
+                    ed.set_cursor_position(int(entry.get("cursor", 0) or 0))
+                    ed.set_scroll_value(int(entry.get("scroll", 0) or 0))
+                    opened += 1
+        if not opened:
             self._load_existing_or_default()
+            return
+        cur = int(data.get("current_tab", 0) or 0)
+        self._tabs.setCurrentIndex(max(0, min(cur, self._tabs.count() - 1)))
 
     def _restore_from_session(self, data: dict[str, object]) -> None:
-        while self._tabs.count():
-            self._tabs.removeTab(0)
+        self._remove_all_tabs()
         wd = work_notes_dir()
         notes = data.get("notes")
         if not isinstance(notes, list):
@@ -399,6 +481,13 @@ class WorkDockPanel(QWidget):
             self._tabs.setCurrentIndex(min(cur, self._tabs.count() - 1))
         if self._tabs.count() == 0:
             self._new_tab()
+
+    def _remove_all_tabs(self) -> None:
+        while self._tabs.count():
+            w = self._tabs.widget(0)
+            self._tabs.removeTab(0)
+            if w is not None:
+                w.deleteLater()
 
     def _serialize_notes(self) -> list[dict[str, object]]:
         wd = work_notes_dir()
@@ -436,17 +525,44 @@ class WorkDockPanel(QWidget):
 
     def mark_clean_shutdown(self) -> None:
         """Flush canonical .md files then write a clean recovery marker (normal exit)."""
+        # Stopped first: the window closes well before the process ends (the Ghidra shutdown
+        # alone takes seconds), and a snapshot taken in between overwrote the clean marker, so
+        # the next start mistook a normal exit for a crash.
+        self._recovery_timer.stop()
+        self._shutting_down = True
         self.save_all()
         self._write_recovery_snapshot(clean_shutdown=True)
 
     def _explicit_save_all(self) -> None:
         self.save_all()
         self._write_recovery_snapshot(clean_shutdown=False)
-        win = self.window()
-        if win is not None and hasattr(win, "statusBar"):
-            sb = win.statusBar()
-            if sb is not None:
-                sb.showMessage("All Work notes saved to disk.", 4000)
+
+    def _on_editor_saved(self) -> None:
+        self._saved.setText("Saved")
+        self._saved_timer.start()
+
+    def _show_open_menu(self) -> None:
+        """List the notes in the work folder that have no tab, newest first."""
+        open_paths = {
+            w.path().resolve() for i in range(self._tabs.count()) if isinstance(w := self._tabs.widget(i), _WorkEditor)
+        }
+        files = sorted(
+            (p for p in work_notes_dir().glob("*.md") if p.resolve() not in open_paths),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+        menu = QMenu(self)
+        if not files:
+            act = menu.addAction("Every note is already open")
+            act.setEnabled(False)
+        for path in files[:40]:
+            try:
+                title = _note_title(path, _read_note(path))
+            except OSError:
+                continue
+            act = menu.addAction(title if title == path.stem else f"{title}   ({path.name})")
+            act.triggered.connect(lambda _c=False, p=path: self._add_tab_for_path(p, set_current=True))
+        menu.exec(self._btn_open.mapToGlobal(self._btn_open.rect().bottomLeft()))
 
     def _open_work_folder(self) -> None:
         wd = work_notes_dir()
@@ -463,11 +579,15 @@ class WorkDockPanel(QWidget):
         if idx < 0:
             return
         menu = QMenu(self)
+        act_close = menu.addAction("Close tab (keeps the file)")
+        act_del = menu.addAction("Delete note...")
+        menu.addSeparator()
         act_open = menu.addAction("Open work folder")
-        act_del = menu.addAction("Delete this note from disk…")
         chosen = menu.exec(self._tabs.tabBar().mapToGlobal(pos))
         if chosen == act_open:
             self._open_work_folder()
+        elif chosen == act_close:
+            self._close_tab(idx)
         elif chosen == act_del:
             self._delete_tab_at_index(idx)
 
@@ -488,20 +608,23 @@ class WorkDockPanel(QWidget):
         except ValueError:
             QMessageBox.warning(
                 self.window() or self,
-                "RawView",
-                "This note is not under the Work folder; it will not be deleted from disk.",
+                "Delete note",
+                f"{path} is outside the work folder, so RawView will not delete it. Close the tab instead.",
             )
             return
-        reply = QMessageBox.question(
-            self.window() or self,
-            "Delete note?",
-            f"Permanently delete this file?\n\n{path.name}\n\nThis cannot be undone.",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
-        )
-        if reply != QMessageBox.StandardButton.Yes:
+        box = QMessageBox(self.window() or self)
+        box.setWindowTitle("Delete note?")
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setText(f"Delete \u201c{w.title()}\u201d?")
+        box.setInformativeText(f"{path.name} will be removed from the work folder. This cannot be undone.")
+        delete = box.addButton("Delete", QMessageBox.ButtonRole.DestructiveRole)
+        box.addButton(QMessageBox.StandardButton.Cancel)
+        box.exec()
+        if box.clickedButton() is not delete:
             return
+        w._save_timer.stop()
         self._tabs.removeTab(index)
+        w.deleteLater()
         try:
             if path.is_file():
                 path.unlink()
@@ -515,7 +638,8 @@ class WorkDockPanel(QWidget):
         wd = work_notes_dir()
         paths = sorted(wd.glob("*.md"), key=lambda p: p.stat().st_mtime if p.exists() else 0, reverse=True)
         if paths:
-            for p in paths:
+            # The most recent few; the rest are one click away under Open.
+            for p in paths[:6]:
                 self._add_tab_for_path(p, set_current=False)
             self._tabs.setCurrentIndex(0)
         else:
@@ -523,23 +647,33 @@ class WorkDockPanel(QWidget):
 
     def _add_tab_for_path(self, path: Path, *, set_current: bool = True) -> _WorkEditor:
         ed = _WorkEditor(path)
-        idx = self._tabs.addTab(ed, path.stem)
+        idx = self._tabs.addTab(ed, ed.title())
+        self._tabs.setTabToolTip(idx, str(path))
+        ed.title_changed.connect(lambda t, e=ed: self._retitle(e, t))
+        ed.saved.connect(self._on_editor_saved)
         if set_current:
             self._tabs.setCurrentIndex(idx)
         return ed
+
+    def _retitle(self, editor: _WorkEditor, title: str) -> None:
+        i = self._tabs.indexOf(editor)
+        if i >= 0:
+            self._tabs.setTabText(i, title)
 
     def _new_tab(self) -> None:
         wd = work_notes_dir()
         name = f"note-{uuid.uuid4().hex[:8]}.md"
         path = wd / name
-        path.write_text("# Findings\n\n", encoding="utf-8")
+        path.write_text(f"# Notes {datetime.now():%b %d, %H:%M}\n\n", encoding="utf-8")
         self._add_tab_for_path(path)
 
     def _close_tab(self, index: int) -> None:
         w = self._tabs.widget(index)
         if isinstance(w, _WorkEditor):
-            w.save_now()
+            w._save_if_dirty()
         self._tabs.removeTab(index)
+        if w is not None:
+            w.deleteLater()
         if self._tabs.count() == 0:
             self._new_tab()
         self._write_recovery_snapshot(clean_shutdown=False)
@@ -579,7 +713,9 @@ class WorkDockPanel(QWidget):
         return None
 
     def save_all(self) -> None:
+        # Only edited notes are written: rewriting an untouched one would re-encode a file another
+        # editor saved in a legacy encoding, replacing every byte it could not decode.
         for i in range(self._tabs.count()):
             w = self._tabs.widget(i)
             if isinstance(w, _WorkEditor):
-                w.save_now()
+                w._save_if_dirty()
