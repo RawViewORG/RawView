@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication
 
 from rawview.theme_ids import THEME_IDS
@@ -201,292 +202,374 @@ def cfg_palette(theme_id: str) -> CfgPalette:
     )
 
 
-def _dark_stylesheet(
-    *,
-    base: str,
-    panel: str,
-    input_: str,
-    accent: str,
-    border: str,
-    border2: str,
-    text: str,
-    muted: str,
-    hover: str,
-    selected: str,
-) -> str:
-    """Shared stylesheet template for all dark themes."""
+@dataclass(frozen=True)
+class UiColors:
+    """The handful of colors every themed widget is built from."""
+
+    base: str
+    panel: str
+    input_: str
+    accent: str
+    border: str
+    border2: str
+    text: str
+    muted: str
+    hover: str
+    selected: str
+    ok: str
+    warn: str
+    error: str
+    dark: bool = True
+
+
+_UI_COLORS: dict[str, UiColors] = {
+    "tokyo_night": UiColors(
+        base="#1a1b26", panel="#24283b", input_="#16161e",
+        accent="#7aa2f7", border="#414868", border2="#292e42",
+        text="#c0caf5", muted="#737aa2", hover="#1e2338", selected="#2d3a5e",
+        ok="#9ece6a", warn="#e0af68", error="#f7768e",
+    ),
+    "gruvbox": UiColors(
+        base="#282828", panel="#3c3836", input_="#32302f",
+        accent="#83a598", border="#504945", border2="#3d3835",
+        text="#ebdbb2", muted="#a89984", hover="#3c3836", selected="#4a4440",
+        ok="#b8bb26", warn="#fabd2f", error="#fb4934",
+    ),
+    "catppuccin_mocha": UiColors(
+        base="#1e1e2e", panel="#313244", input_="#181825",
+        accent="#89b4fa", border="#45475a", border2="#313244",
+        text="#cdd6f4", muted="#7f849c", hover="#292a3e", selected="#2d3a5e",
+        ok="#a6e3a1", warn="#f9e2af", error="#f38ba8",
+    ),
+    "nord": UiColors(
+        base="#2e3440", panel="#3b4252", input_="#2e3440",
+        accent="#88c0d0", border="#4c566a", border2="#434c5e",
+        text="#eceff4", muted="#7b88a1", hover="#3b4252", selected="#3d5070",
+        ok="#a3be8c", warn="#ebcb8b", error="#bf616a",
+    ),
+    "dracula": UiColors(
+        base="#282a36", panel="#44475a", input_="#21222c",
+        accent="#bd93f9", border="#6272a4", border2="#44475a",
+        text="#f8f8f2", muted="#7d8bbd", hover="#3a3d50", selected="#44467a",
+        ok="#50fa7b", warn="#f1fa8c", error="#ff5555",
+    ),
+    "onedark": UiColors(
+        base="#282c34", panel="#2c323c", input_="#21252b",
+        accent="#61afef", border="#3e4451", border2="#2c323c",
+        text="#abb2bf", muted="#7f848e", hover="#2c323c", selected="#2e3f5c",
+        ok="#98c379", warn="#e5c07b", error="#e06c75",
+    ),
+    "solarized_dark": UiColors(
+        base="#002b36", panel="#073642", input_="#002b36",
+        accent="#268bd2", border="#586e75", border2="#073642",
+        text="#93a1a1", muted="#657b83", hover="#094656", selected="#0d4a5e",
+        ok="#859900", warn="#b58900", error="#dc322f",
+    ),
+    "kanagawa": UiColors(
+        base="#1f1f28", panel="#2a2a37", input_="#16161d",
+        accent="#7e9cd8", border="#54546d", border2="#363646",
+        text="#dcd7ba", muted="#8a8980", hover="#252530", selected="#2d3652",
+        ok="#98bb6c", warn="#e6c384", error="#e82424",
+    ),
+    "light": UiColors(
+        base="#f6f8fa", panel="#eaeef2", input_="#ffffff",
+        accent="#0969da", border="#d0d7de", border2="#e1e4e8",
+        text="#24292f", muted="#57606a", hover="#e4e9ee", selected="#cfe3ff",
+        ok="#1a7f37", warn="#9a6700", error="#cf222e", dark=False,
+    ),
+}
+
+
+def ui_colors(theme_id: str) -> UiColors:
+    """Colors for ``theme_id``. ``system`` gets the light set, which reads on either background."""
+    tid = normalize_theme_id(theme_id)
+    return _UI_COLORS.get(tid) or (_UI_COLORS["light"] if tid == "system" else _UI_COLORS["tokyo_night"])
+
+
+def _blend(a: str, b: str, t: float) -> str:
+    ca, cb = QColor(a), QColor(b)
+    mix = QColor(
+        round(ca.red() + (cb.red() - ca.red()) * t),
+        round(ca.green() + (cb.green() - ca.green()) * t),
+        round(ca.blue() + (cb.blue() - ca.blue()) * t),
+    )
+    return mix.name()
+
+
+_GLYPHS = {
+    "check": "M3 7.5l2.6 2.6L11 4.6",
+    "down": "M3.5 5.5L7 9l3.5-3.5",
+    "up": "M3.5 8.5L7 5l3.5 3.5",
+}
+
+
+def _glyph(name: str, color: str) -> str:
+    """
+    Path to a small SVG glyph in ``color``.
+
+    Once a stylesheet restyles a checkbox, combo box or spin box, Qt stops drawing the native
+    check mark and arrows, and an ``image:`` rule only takes a file. Written once per color.
+    """
+    from rawview.config import user_data_dir
+
+    d = user_data_dir() / "ui_cache"
+    path = d / f"{name}-{color.lstrip('#')}.svg"
+    if not path.is_file():
+        d.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'>"
+            f"<path d='{_GLYPHS[name]}' fill='none' stroke='{color}' stroke-width='1.8' "
+            "stroke-linecap='round' stroke-linejoin='round'/></svg>",
+            encoding="utf-8",
+        )
+    return path.as_posix()
+
+
+def _themed_stylesheet(c: UiColors) -> str:
+    """The application stylesheet for every theme except ``system``."""
+    radius = 6
+    try:
+        check = _glyph("check", c.base if c.dark else "#ffffff")
+        down = _glyph("down", c.muted)
+        up = _glyph("up", c.muted)
+    except OSError:
+        check = down = up = ""
     return f"""
-        QMainWindow, QDialog {{ background-color: {base}; color: {text}; }}
-        QWidget {{ background-color: {base}; color: {text}; }}
+        QMainWindow, QDialog {{ background-color: {c.base}; color: {c.text}; }}
+        QWidget {{ background-color: {c.base}; color: {c.text}; }}
+        QLabel, QCheckBox, QRadioButton {{ background: transparent; }}
+        QCheckBox {{ spacing: 7px; }}
+        QCheckBox:disabled {{ color: {c.muted}; }}
+        QCheckBox::indicator {{
+            width: 14px; height: 14px;
+            border: 1px solid {c.border}; border-radius: 3px; background: {c.input_};
+        }}
+        QCheckBox::indicator:hover {{ border-color: {c.accent}; }}
+        QCheckBox::indicator:checked {{ background: {c.accent}; border-color: {c.accent}; image: url({check}); }}
+        QCheckBox::indicator:disabled {{ background: {c.base}; border-color: {c.border2}; }}
+        QCheckBox::indicator:checked:disabled {{ background: {c.border}; }}
+        QLabel[role="hint"] {{ color: {c.muted}; }}
+        QLabel[role="section"] {{ color: {c.muted}; font-weight: bold; padding-top: 4px; }}
+        QLabel[role="error"] {{ color: {c.error}; }}
         QDockWidget::title {{
-            background: {panel};
-            color: {accent};
+            background: {c.panel};
+            color: {c.accent};
             font-weight: bold;
             padding: 5px 10px;
             text-align: left;
         }}
         QTabWidget::pane {{
-            border: 1px solid {border};
+            border: 1px solid {c.border};
             border-top: none;
             margin-top: -1px;
         }}
+        QTabBar {{ qproperty-drawBase: 0; }}
         QTabBar::tab {{
-            background: {base};
-            color: {muted};
+            background: {c.base};
+            color: {c.muted};
             padding: 6px 13px;
-            border-top-left-radius: 6px;
-            border-top-right-radius: 6px;
+            border-top-left-radius: {radius}px;
+            border-top-right-radius: {radius}px;
             margin-right: 1px;
             border: 1px solid transparent;
             border-bottom: none;
         }}
         QTabBar::tab:selected {{
-            background: {panel};
-            color: {text};
-            border-color: {border};
+            background: {c.panel};
+            color: {c.text};
+            border-color: {c.border};
         }}
-        QTabBar::tab:hover:!selected {{ background: {hover}; color: {text}; }}
-        QLineEdit, QPlainTextEdit, QTextEdit {{
-            background: {input_};
-            border: 1px solid {border};
-            border-radius: 6px;
+        QTabBar::tab:hover:!selected {{ background: {c.hover}; color: {c.text}; }}
+        QLineEdit, QPlainTextEdit, QTextEdit, QTextBrowser {{
+            background: {c.input_};
+            border: 1px solid {c.border};
+            border-radius: {radius}px;
             padding: 4px 7px;
-            color: {text};
-            selection-background-color: {selected};
+            color: {c.text};
+            selection-background-color: {c.selected};
+            selection-color: {c.text};
         }}
-        QLineEdit:focus {{ border-color: {accent}; }}
+        QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus {{ border-color: {c.accent}; }}
+        QLineEdit:disabled, QTextEdit:disabled {{ color: {c.muted}; }}
         QComboBox, QAbstractSpinBox {{
-            background: {input_};
-            color: {text};
-            border: 1px solid {border};
-            border-radius: 6px;
+            background: {c.input_};
+            color: {c.text};
+            border: 1px solid {c.border};
+            border-radius: {radius}px;
             padding: 3px 7px;
         }}
+        QComboBox:focus, QAbstractSpinBox:focus {{ border-color: {c.accent}; }}
+        QComboBox:disabled, QAbstractSpinBox:disabled {{ color: {c.muted}; background: {c.base}; }}
         QComboBox::drop-down {{
             subcontrol-origin: padding;
             subcontrol-position: center right;
             width: 20px;
             border: none;
         }}
-        QListWidget {{
-            background: {input_};
-            border: 1px solid {border};
-            border-radius: 6px;
+        QComboBox::down-arrow {{ image: url({down}); width: 12px; height: 12px; }}
+        QAbstractSpinBox {{ padding-right: 18px; }}
+        QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {{
+            subcontrol-origin: border;
+            width: 16px;
+            border: none;
+            background: transparent;
+        }}
+        QAbstractSpinBox::up-button {{ subcontrol-position: top right; }}
+        QAbstractSpinBox::down-button {{ subcontrol-position: bottom right; }}
+        QAbstractSpinBox::up-button:hover, QAbstractSpinBox::down-button:hover {{ background: {c.hover}; }}
+        QAbstractSpinBox::up-arrow {{ image: url({up}); width: 10px; height: 10px; }}
+        QAbstractSpinBox::down-arrow {{ image: url({down}); width: 10px; height: 10px; }}
+        QComboBox QAbstractItemView {{
+            background: {c.panel};
+            color: {c.text};
+            border: 1px solid {c.border};
+            selection-background-color: {c.selected};
             outline: none;
-            color: {text};
+        }}
+        QListWidget, QTreeWidget {{
+            background: {c.input_};
+            alternate-background-color: {_blend(c.input_, c.panel, 0.35)};
+            border: 1px solid {c.border};
+            border-radius: {radius}px;
+            outline: none;
+            color: {c.text};
         }}
         QListWidget::item {{ padding: 3px 6px; }}
-        QListWidget::item:hover {{ background: {hover}; }}
-        QListWidget::item:selected {{ background: {selected}; color: {text}; }}
+        QListWidget::item:hover, QTreeWidget::item:hover {{ background: {c.hover}; }}
+        QListWidget::item:selected, QTreeWidget::item:selected {{ background: {c.selected}; color: {c.text}; }}
         QTableWidget {{
-            background: {input_};
-            border: 1px solid {border};
-            border-radius: 6px;
-            gridline-color: {border2};
+            background: {c.input_};
+            alternate-background-color: {_blend(c.input_, c.panel, 0.35)};
+            border: 1px solid {c.border};
+            border-radius: {radius}px;
+            gridline-color: {c.border2};
             outline: none;
-            color: {text};
+            color: {c.text};
         }}
         QTableWidget::item {{ padding: 2px 6px; }}
-        QTableWidget::item:hover {{ background: {hover}; }}
-        QTableWidget::item:selected {{ background: {selected}; color: {text}; }}
-        QTableWidget QTableCornerButton::section {{ background: {panel}; border: none; }}
+        QTableWidget::item:hover {{ background: {c.hover}; }}
+        QTableWidget::item:selected {{ background: {c.selected}; color: {c.text}; }}
+        QTableWidget QTableCornerButton::section {{ background: {c.panel}; border: none; }}
         QHeaderView::section {{
-            background: {panel};
-            color: {muted};
+            background: {c.panel};
+            color: {c.muted};
             border: none;
-            border-right: 1px solid {border2};
-            border-bottom: 1px solid {border};
+            border-right: 1px solid {c.border2};
+            border-bottom: 1px solid {c.border};
             padding: 4px 8px;
         }}
-        QHeaderView::section:hover {{ background: {hover}; color: {text}; }}
-        QHeaderView::section:checked {{ color: {accent}; }}
+        QHeaderView::section:hover {{ background: {c.hover}; color: {c.text}; }}
+        QHeaderView::section:checked {{ color: {c.accent}; }}
         QPushButton {{
-            background: {panel};
-            border: 1px solid {border};
+            background: {c.panel};
+            border: 1px solid {c.border};
             padding: 5px 11px;
-            border-radius: 6px;
-            color: {text};
+            border-radius: {radius}px;
+            color: {c.text};
         }}
-        QPushButton:hover {{ background: {hover}; border-color: {accent}; }}
-        QPushButton:pressed {{ background: {input_}; }}
-        QPushButton:disabled {{ color: {muted}; border-color: {border2}; }}
+        QPushButton:hover {{ background: {c.hover}; border-color: {c.accent}; }}
+        QPushButton:pressed {{ background: {c.input_}; }}
+        QPushButton:default {{ border-color: {c.accent}; }}
+        QPushButton:disabled {{ color: {c.muted}; border-color: {c.border2}; }}
+        QPushButton:flat {{ background: transparent; border: none; }}
+        QPushButton:flat:hover {{ background: {c.hover}; }}
+        QToolButton {{ background: transparent; border: none; border-radius: 4px; padding: 2px; }}
+        QToolButton:hover {{ background: {c.hover}; }}
         QMenuBar {{
-            background: {base};
-            color: {text};
+            background: {c.base};
+            color: {c.text};
             padding: 2px;
         }}
         QMenuBar::item {{ padding: 4px 10px; border-radius: 4px; }}
-        QMenuBar::item:selected {{ background: {hover}; }}
+        QMenuBar::item:selected {{ background: {c.hover}; }}
         QMenu {{
-            background: {panel};
-            color: {text};
-            border: 1px solid {border};
-            border-radius: 6px;
+            background: {c.panel};
+            color: {c.text};
+            border: 1px solid {c.border};
+            border-radius: {radius}px;
             padding: 4px 0;
         }}
         QMenu::item {{ padding: 6px 24px 6px 12px; border-radius: 3px; margin: 1px 4px; }}
-        QMenu::item:selected {{ background: {selected}; }}
-        QMenu::separator {{ height: 1px; background: {border}; margin: 4px 8px; }}
+        QMenu::item:selected {{ background: {c.selected}; }}
+        QMenu::item:disabled {{ color: {c.muted}; }}
+        QMenu::separator {{ height: 1px; background: {c.border}; margin: 4px 8px; }}
         QStatusBar {{
-            background: {base};
-            color: {muted};
-            border-top: 1px solid {border2};
+            background: {c.base};
+            color: {c.muted};
+            border-top: 1px solid {c.border2};
         }}
         QStatusBar::item {{ border: none; }}
+        QStatusBar QLabel {{ color: {c.muted}; }}
         QScrollBar:vertical {{
-            background: {base};
-            width: 8px;
+            background: transparent;
+            width: 10px;
             margin: 0;
         }}
         QScrollBar::handle:vertical {{
-            background: {border};
+            background: {c.border};
             min-height: 24px;
             border-radius: 4px;
             margin: 2px;
         }}
-        QScrollBar::handle:vertical:hover {{ background: {muted}; }}
+        QScrollBar::handle:vertical:hover {{ background: {c.muted}; }}
         QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; border: none; }}
         QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: none; }}
         QScrollBar:horizontal {{
-            background: {base};
-            height: 8px;
+            background: transparent;
+            height: 10px;
             margin: 0;
         }}
         QScrollBar::handle:horizontal {{
-            background: {border};
+            background: {c.border};
             min-width: 24px;
             border-radius: 4px;
             margin: 2px;
         }}
-        QScrollBar::handle:horizontal:hover {{ background: {muted}; }}
+        QScrollBar::handle:horizontal:hover {{ background: {c.muted}; }}
         QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{ width: 0; border: none; }}
         QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{ background: none; }}
         QProgressBar {{
-            border: 1px solid {border};
+            border: 1px solid {c.border};
             border-radius: 4px;
-            background: {input_};
+            background: {c.input_};
             text-align: center;
-            color: {text};
+            color: {c.text};
             font-size: 10px;
             max-height: 14px;
         }}
         QProgressBar::chunk {{
-            background: {accent};
+            background: {c.accent};
             border-radius: 3px;
         }}
-        QSplitter::handle {{ background: {border2}; }}
+        QSplitter::handle {{ background: {c.border2}; }}
         QSplitter::handle:horizontal {{ width: 2px; }}
         QSplitter::handle:vertical {{ height: 2px; }}
+        QMainWindow::separator {{ background: {c.border2}; width: 3px; height: 3px; }}
+        QMainWindow::separator:hover {{ background: {c.accent}; }}
         QToolTip {{
-            background: {panel};
-            color: {text};
-            border: 1px solid {border};
+            background: {c.panel};
+            color: {c.text};
+            border: 1px solid {c.border};
             border-radius: 4px;
             padding: 4px 8px;
         }}
     """
 
 
+_SYSTEM_STYLESHEET = """
+    QLabel, QCheckBox, QRadioButton { background: transparent; }
+    QLabel[role="hint"] { color: palette(placeholder-text); }
+    QLabel[role="section"] { font-weight: bold; padding-top: 4px; }
+    QLabel[role="error"] { color: #cf222e; }
+    QTabBar { qproperty-drawBase: 0; }
+"""
+
+
 def main_window_stylesheet(theme_id: str) -> str:
     tid = normalize_theme_id(theme_id)
-    if tid == "light":
-        return """
-            QMainWindow { background-color: #f6f8fa; color: #24292f; }
-            QWidget { background-color: #f6f8fa; color: #24292f; }
-            QDockWidget::title { background: #eaeef2; padding: 6px; color: #24292f; }
-            QTabWidget::pane { border: 1px solid #d0d7de; border-top: none; border-radius: 0 0 8px 8px; margin-top: -1px; }
-            QTabBar::tab { background: #eaeef2; padding: 8px 14px; color: #57606a;
-                border-top-left-radius: 8px; border-top-right-radius: 8px; margin-right: 2px; }
-            QTabBar::tab:selected { background: #ffffff; color: #0969da; border: 1px solid #d0d7de; border-bottom: none;
-                border-top-left-radius: 8px; border-top-right-radius: 8px; }
-            QLineEdit, QPlainTextEdit, QTextEdit {
-                background: #ffffff; border: 1px solid #d0d7de; border-radius: 8px; padding: 4px; color: #24292f;
-            }
-            QComboBox, QAbstractSpinBox {
-                background: #ffffff; color: #24292f; border: 1px solid #d0d7de; border-radius: 8px; padding: 3px 6px;
-            }
-            QComboBox::drop-down { subcontrol-origin: padding; subcontrol-position: center right; width: 20px; border: none; }
-            QListWidget { background: #ffffff; border: 1px solid #d0d7de; color: #24292f; border-radius: 8px; outline: none; }
-            QTableWidget { background: #ffffff; gridline-color: #d0d7de; border: 1px solid #d0d7de; color: #24292f;
-                border-radius: 8px; outline: none; }
-            QHeaderView::section { background: #eaeef2; color: #24292f; padding: 4px; border: 1px solid #d0d7de; }
-            QPushButton { background: #f6f8fa; border: 1px solid #d0d7de; padding: 6px 12px; border-radius: 8px; color: #24292f; }
-            QPushButton:hover { background: #eaeef2; }
-            QMenuBar { background: #f6f8fa; color: #24292f; }
-            QMenu { background: #ffffff; color: #24292f; }
-            QStatusBar { background: #eaeef2; color: #24292f; }
-        """
     if tid == "system":
-        return """
-            QMainWindow { background-color: palette(base); color: palette(window-text); }
-            QWidget { background-color: palette(base); color: palette(window-text); }
-            QDockWidget::title { background: palette(midlight); padding: 6px; }
-            QTabWidget::pane { border: 1px solid palette(mid); border-top: none; border-radius: 0 0 8px 8px; margin-top: -1px; }
-            QTabBar::tab { background: palette(button); padding: 8px 14px;
-                border-top-left-radius: 8px; border-top-right-radius: 8px; margin-right: 2px; }
-            QTabBar::tab:selected { background: palette(base);
-                border-top-left-radius: 8px; border-top-right-radius: 8px; }
-            QLineEdit, QPlainTextEdit, QTextEdit {
-                background: palette(base); border: 1px solid palette(mid); border-radius: 8px; padding: 4px;
-            }
-            QComboBox, QAbstractSpinBox {
-                background: palette(base); color: palette(text); border: 1px solid palette(mid); border-radius: 8px; padding: 3px 6px;
-            }
-            QComboBox::drop-down { subcontrol-origin: padding; subcontrol-position: center right; width: 20px; border: none; }
-            QListWidget { background: palette(base); border: 1px solid palette(mid); border-radius: 8px; outline: none; }
-            QTableWidget { background: palette(base); gridline-color: palette(mid); border: 1px solid palette(mid);
-                border-radius: 8px; outline: none; }
-            QPushButton { background: palette(button); border: 1px solid palette(mid); padding: 6px 12px; border-radius: 8px; }
-            QPushButton:hover { background: palette(midlight); }
-        """
-    if tid == "gruvbox":
-        return _dark_stylesheet(
-            base="#282828", panel="#3c3836", input_="#32302f",
-            accent="#83a598", border="#504945", border2="#3d3835",
-            text="#ebdbb2", muted="#928374", hover="#3c3836", selected="#4a4440",
-        )
-    if tid == "catppuccin_mocha":
-        return _dark_stylesheet(
-            base="#1e1e2e", panel="#313244", input_="#181825",
-            accent="#89b4fa", border="#45475a", border2="#313244",
-            text="#cdd6f4", muted="#6c7086", hover="#292a3e", selected="#2d3a5e",
-        )
-    if tid == "nord":
-        return _dark_stylesheet(
-            base="#2e3440", panel="#3b4252", input_="#2e3440",
-            accent="#88c0d0", border="#4c566a", border2="#434c5e",
-            text="#eceff4", muted="#616e88", hover="#3b4252", selected="#3d5070",
-        )
-    if tid == "dracula":
-        return _dark_stylesheet(
-            base="#282a36", panel="#44475a", input_="#21222c",
-            accent="#bd93f9", border="#6272a4", border2="#44475a",
-            text="#f8f8f2", muted="#6272a4", hover="#3a3d50", selected="#44467a",
-        )
-    if tid == "onedark":
-        return _dark_stylesheet(
-            base="#282c34", panel="#2c323c", input_="#21252b",
-            accent="#61afef", border="#3e4451", border2="#2c323c",
-            text="#abb2bf", muted="#5c6370", hover="#2c323c", selected="#2e3f5c",
-        )
-    if tid == "solarized_dark":
-        return _dark_stylesheet(
-            base="#002b36", panel="#073642", input_="#002b36",
-            accent="#268bd2", border="#586e75", border2="#073642",
-            text="#839496", muted="#586e75", hover="#094656", selected="#0d4a5e",
-        )
-    if tid == "kanagawa":
-        return _dark_stylesheet(
-            base="#1f1f28", panel="#2a2a37", input_="#16161d",
-            accent="#7e9cd8", border="#54546d", border2="#363646",
-            text="#dcd7ba", muted="#727169", hover="#252530", selected="#2d3652",
-        )
-    # Tokyo Night (default)
-    return _dark_stylesheet(
-        base="#1a1b26", panel="#24283b", input_="#16161e",
-        accent="#7aa2f7", border="#414868", border2="#292e42",
-        text="#c0caf5", muted="#565f89", hover="#1e2338", selected="#2d3a5e",
-    )
+        return _SYSTEM_STYLESHEET
+    return _themed_stylesheet(ui_colors(tid))
 
 
 @dataclass(frozen=True)
@@ -789,6 +872,10 @@ _AGENT_DOCK_CHROME: dict[str, _AgentDockChrome] = {
 
 def agent_dock_stylesheet(theme_id: str) -> str:
     """Qt stylesheet for the embedded Agent panel (object names on widgets in ``MainWindow``)."""
+    return _with_fonts(_agent_dock_stylesheet(theme_id))
+
+
+def _agent_dock_stylesheet(theme_id: str) -> str:
     tid = normalize_theme_id(theme_id)
     if tid == "system":
         return """
@@ -796,10 +883,10 @@ def agent_dock_stylesheet(theme_id: str) -> str:
             QFrame#agent_activity { background-color: palette(alternate-base); border: 1px solid palette(mid);
                 border-radius: 8px; }
             QLabel#agent_gen_label { color: palette(mid); font-size: 10pt; }
-            QLabel#agent_live_thinking { color: palette(mid); font-family: Consolas, monospace; font-size: 9pt;
+            QLabel#agent_live_thinking { color: palette(mid); font-family: __MONO__; font-size: 9pt;
                 font-style: italic; background: palette(window); border-radius: 4px; padding: 6px;
                 border: 1px solid palette(mid); }
-            QLabel#agent_live_stream { color: palette(text); font-family: Consolas, monospace; font-size: 9.5pt;
+            QLabel#agent_live_stream { color: palette(text); font-family: __MONO__; font-size: 9.5pt;
                 background: palette(base); border-radius: 4px; padding: 6px; border: 1px solid palette(mid); }
             QTextBrowser#agent_feed { background-color: palette(base); color: palette(text);
                 border: 1px solid palette(mid); border-radius: 6px; }
@@ -807,6 +894,10 @@ def agent_dock_stylesheet(theme_id: str) -> str:
                 border-radius: 6px; }
             QTextEdit#agent_prompt { background-color: transparent; color: palette(text);
                 border: none; padding: 2px; }
+            QLabel#agent_welcome_title { font-size: 13pt; font-weight: bold; }
+            QLabel#agent_welcome_sub { color: palette(placeholder-text); }
+            QLabel#agent_welcome_unavailable { color: #9a6700; padding: 8px 12px;
+                border-left: 3px solid #9a6700; }
         """
     c = _AGENT_DOCK_CHROME.get(tid) or _AGENT_DOCK_CHROME["tokyo_night"]
     return f"""
@@ -814,11 +905,11 @@ def agent_dock_stylesheet(theme_id: str) -> str:
         QFrame#agent_activity {{ background-color: {c.activity_bg}; border: 1px solid {c.activity_border}; border-radius: 8px; }}
         QLabel#agent_gen_label {{ color: {c.muted}; font-size: 10pt; }}
         QLabel#agent_live_thinking {{
-            color: {c.thinking_fg}; font-family: Consolas, monospace; font-size: 9pt; font-style: italic;
+            color: {c.thinking_fg}; font-family: __MONO__; font-size: 9pt; font-style: italic;
             background: {c.thinking_bg}; border-radius: 4px; padding: 6px; border: 1px solid {c.thinking_border};
         }}
         QLabel#agent_live_stream {{
-            color: {c.stream_fg}; font-family: Consolas, monospace; font-size: 9.5pt;
+            color: {c.stream_fg}; font-family: __MONO__; font-size: 9.5pt;
             background: {c.stream_bg}; border-radius: 4px; padding: 6px; border: 1px solid {c.activity_border};
         }}
         QTextBrowser#agent_feed {{
@@ -830,7 +921,6 @@ def agent_dock_stylesheet(theme_id: str) -> str:
         QTextEdit#agent_prompt {{
             background-color: transparent; color: {c.prompt_fg}; border: none; padding: 2px;
         }}
-        QLabel#agent_head_label {{ color: {c.root_fg}; font-weight: bold; font-size: 11pt; }}
         QLabel#agent_provider_chip {{
             color: {c.html_link}; background: {c.html_tool_bg}; border: 1px solid {c.activity_border};
             border-radius: 9px; padding: 1px 9px; font-size: 8.5pt; font-weight: bold;
@@ -843,8 +933,15 @@ def agent_dock_stylesheet(theme_id: str) -> str:
         QPushButton#btn_send_stop:hover {{ border: 1px solid {c.html_link}; }}
         QPushButton#btn_send_stop:disabled {{ color: {c.html_meta}; }}
         QStackedWidget {{ background: {c.feed_bg}; }}
-        QLabel#agent_welcome_title {{ color: {c.root_fg}; font-size: 15pt; font-weight: bold; }}
-        QLabel#agent_welcome_sub {{ color: {c.muted}; font-size: 10pt; }}
+        QWidget#agent_welcome {{
+            background: {c.feed_bg}; border: 1px solid {c.feed_border}; border-radius: 6px;
+        }}
+        QLabel#agent_welcome_title {{ color: {c.root_fg}; font-size: 13pt; font-weight: bold; }}
+        QLabel#agent_welcome_sub {{ color: {c.muted}; font-size: 9.5pt; }}
+        QLabel#agent_welcome_unavailable {{
+            color: {c.html_notice}; font-size: 10pt; padding: 8px 12px;
+            background: {c.thinking_bg}; border-left: 3px solid {c.html_notice};
+        }}
         QPushButton#agent_welcome_pill {{
             color: {c.html_link}; background: {c.html_tool_bg}; border: 1px solid {c.activity_border};
             border-radius: 14px; padding: 7px 16px; font-size: 10pt;
@@ -862,12 +959,24 @@ def agent_dock_stylesheet(theme_id: str) -> str:
 
 def agent_feed_document_default_stylesheet(theme_id: str) -> str:
     """Default CSS for rich text in the Agent feed (must track ``agent_dock_stylesheet`` colors)."""
+    return _with_fonts(_agent_feed_css(theme_id))
+
+
+def _with_fonts(css: str) -> str:
+    """Fill in the monospace and UI font families, which are only known once Qt is up."""
+    from rawview.qt_ui.fonts import mono_css
+
+    ui = QApplication.font().family() if QApplication.instance() is not None else "sans-serif"
+    return css.replace("__MONO__", mono_css()).replace("__UI__", f"'{ui}', sans-serif")
+
+
+def _agent_feed_css(theme_id: str) -> str:
     tid = normalize_theme_id(theme_id)
     if tid == "system":
         return (
-            "body{font-family:'Segoe UI',Consolas,sans-serif;font-size:10pt;}"
-            ".rvpre{white-space:pre-wrap;font-family:Consolas,monospace;font-size:9.5pt;}"
-            "code,pre{font-family:Consolas,monospace;font-size:9.5pt;}"
+            "body{font-family:__UI__;font-size:10pt;}"
+            ".rvpre{white-space:pre-wrap;font-family:__MONO__;font-size:9.5pt;}"
+            "code,pre{font-family:__MONO__;font-size:9.5pt;}"
             ".rvu{border-left:2px solid #888;padding-left:6px;margin:4px 0;}"
             ".rvavatar{font-size:10pt;margin-right:4px;}"
             "a.rvlink:hover{text-decoration:underline;}"
@@ -877,7 +986,7 @@ def agent_feed_document_default_stylesheet(theme_id: str) -> str:
     # the message "cards" are flat fills with an accent left edge rather than rounded bubbles - the
     # rounding lives on the widget frame. The point is clear role separation and breathing room.
     return (
-        f"body{{font-family:'Segoe UI',Consolas,sans-serif;font-size:10pt;color:{c.html_body_fg};"
+        f"body{{font-family:__UI__;font-size:10pt;color:{c.html_body_fg};"
         f"background:{c.html_body_bg};}}"
         # assistant: soft card, accent left edge
         f".rva{{color:{c.html_rva};line-height:1.5;background:{c.html_tool_bg};"
@@ -893,14 +1002,14 @@ def agent_feed_document_default_stylesheet(theme_id: str) -> str:
         f"padding:8px 12px;margin:8px 0;}}"
         f".rvtool-fold{{border-left-color:{c.html_meta};}}"
         ".rvweb .rvweb-primary{margin-top:6px;word-break:break-all;}"
-        f".rvpre{{white-space:pre-wrap;font-family:Consolas,monospace;font-size:9.5pt;color:{c.html_pre_fg};"
+        f".rvpre{{white-space:pre-wrap;font-family:__MONO__;font-size:9.5pt;color:{c.html_pre_fg};"
         f"background:{c.html_code_bg};padding:8px;margin-top:6px;}}"
         f".rvmeta{{color:{c.html_meta};font-size:8.5pt;letter-spacing:0.3px;}}"
         f".rvlink{{color:{c.html_link};text-decoration:none;}}"
         f".rvnotice{{color:{c.html_notice};font-size:9.5pt;background:{c.thinking_bg};"
         f"border-left:3px solid {c.html_notice};padding:6px 12px;margin:6px 0;}}"
         "a.rvlink:hover{text-decoration:underline;}"
-        f"code{{font-family:Consolas,monospace;background:{c.html_code_bg};padding:1px 4px;"
+        f"code{{font-family:__MONO__;background:{c.html_code_bg};padding:1px 4px;"
         f"font-size:9.5pt;}}"
         f"pre{{background:{c.html_code_bg};padding:8px;}}"
         # tool cards: a gear glyph + name, quieter than a timestamped label
@@ -916,13 +1025,61 @@ def agent_feed_document_default_stylesheet(theme_id: str) -> str:
     )
 
 
+def _palette(c: UiColors) -> QPalette:
+    """
+    A QPalette in the theme's colors.
+
+    The stylesheet does not reach everything Fusion draws (tab-bar base lines, check marks,
+    spin arrows, alternate rows, dialogs built by Qt itself), and whatever it misses comes from
+    the palette. Left at Fusion's light default, a dark theme shows white seams in those places.
+    """
+    p = QPalette()
+    R = QPalette.ColorRole
+    roles = {
+        R.Window: c.base,
+        R.WindowText: c.text,
+        R.Base: c.input_,
+        R.AlternateBase: _blend(c.input_, c.panel, 0.35),
+        R.ToolTipBase: c.panel,
+        R.ToolTipText: c.text,
+        R.PlaceholderText: c.muted,
+        R.Text: c.text,
+        R.Button: c.panel,
+        R.ButtonText: c.text,
+        R.BrightText: c.error,
+        R.Light: c.border,
+        R.Midlight: c.hover,
+        R.Mid: c.border,
+        R.Dark: c.border2,
+        R.Shadow: "#000000" if c.dark else "#8c959f",
+        R.Highlight: c.selected,
+        R.HighlightedText: c.text,
+        R.Link: c.accent,
+        R.LinkVisited: c.accent,
+    }
+    for role, value in roles.items():
+        p.setColor(role, QColor(value))
+    disabled = QPalette.ColorGroup.Disabled
+    for role in (R.WindowText, R.Text, R.ButtonText):
+        p.setColor(disabled, role, QColor(c.muted))
+    return p
+
+
+_platform_style: str | None = None
+
+
 def apply_application_style(app: QApplication, theme_id: str) -> None:
-    """Set QStyle so custom palettes look consistent; ``system`` follows the OS style."""
+    """Fusion plus a matching palette for RawView's themes; ``system`` gets the platform look back."""
+    global _platform_style
+    if _platform_style is None:
+        _platform_style = app.style().name()
     tid = normalize_theme_id(theme_id)
     if tid == "system":
-        app.setStyle("")
+        app.setStyle(_platform_style)
+        app.setPalette(app.style().standardPalette())
     else:
         app.setStyle("Fusion")
+        app.setPalette(_palette(ui_colors(tid)))
 
 
 @dataclass(frozen=True)
