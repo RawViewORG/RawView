@@ -22,15 +22,17 @@ SHORTCUT_DEFAULTS: dict[str, tuple[str, str]] = {
     "focus_agent_prompt": ("Focus agent prompt", "Ctrl+L"),
     "run_agent": ("Run agent", "Ctrl+Return"),
     "stop_agent": ("Stop agent", "Ctrl+Shift+S"),
-    "run_auto_analysis": ("Run auto-analysis", "Ctrl+Shift+A"),
-    "toggle_file_dock": ("Toggle File dock", "Ctrl+Shift+F"),
+    "run_auto_analysis": ("Analyze", "Ctrl+Shift+A"),
+    "search_everywhere": ("Search everywhere", "Ctrl+Shift+F"),
+    # Was Ctrl+Shift+F too, which made both ambiguous: Qt fires neither when two shortcuts match.
+    "toggle_file_dock": ("Toggle File dock", "Ctrl+Shift+E"),
     "toggle_work_dock": ("Toggle Work dock", "Ctrl+Shift+W"),
     "toggle_agent_dock": ("Toggle Agent dock", "Ctrl+Shift+G"),
-    "jump_to_address": ("Jump to address", "Ctrl+G"),
+    "jump_to_address": ("Go to address", "Ctrl+G"),
     "nav_back": ("Navigate back", "Alt+Left"),
     "nav_forward": ("Navigate forward", "Alt+Right"),
-    "font_size_up": ("Increase editor font size", "Ctrl+="),
-    "font_size_down": ("Decrease editor font size", "Ctrl+-"),
+    "font_size_up": ("Larger code text", "Ctrl+="),
+    "font_size_down": ("Smaller code text", "Ctrl+-"),
 }
 
 
@@ -78,6 +80,9 @@ class ShortcutController:
 
     def apply(self) -> None:
         for s in self._shortcuts:
+            # deleteLater only takes effect on the next event-loop pass; until then the old binding
+            # would still match and make the new one ambiguous.
+            s.setEnabled(False)
             s.deleteLater()
         self._shortcuts.clear()
         overrides = load_shortcut_map(self._ui)
@@ -88,6 +93,25 @@ class ShortcutController:
             if seq.isEmpty():
                 continue
             sc = QShortcut(seq, self._win)
-            sc.setContext(Qt.ShortcutContext.ApplicationShortcut)
+            # Window, not application: an application shortcut also fires while a modal dialog
+            # (Settings, Patch) is in front, acting on the window behind it.
+            sc.setContext(Qt.ShortcutContext.WindowShortcut)
             sc.activated.connect(handler)
             self._shortcuts.append(sc)
+
+
+def find_conflicts(mapping: dict[str, str]) -> list[tuple[str, str, str]]:
+    """Pairs of actions bound to the same keys, as (sequence, action, action) with descriptions."""
+    seen: dict[str, str] = {}
+    out: list[tuple[str, str, str]] = []
+    for sid, raw in mapping.items():
+        seq = QKeySequence(raw, QKeySequence.SequenceFormat.PortableText).toString(
+            QKeySequence.SequenceFormat.PortableText
+        )
+        if not seq:
+            continue
+        if seq in seen:
+            out.append((seq, SHORTCUT_DEFAULTS[seen[seq]][0], SHORTCUT_DEFAULTS[sid][0]))
+        else:
+            seen[seq] = sid
+    return out

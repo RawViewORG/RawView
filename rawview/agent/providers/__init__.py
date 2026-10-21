@@ -62,8 +62,8 @@ PRESETS: tuple[ProviderPreset, ...] = (
         requires_key=False,
         suggested_model="",
         hint=(
-            "Drives the agent through your signed-in Claude Code CLI - no Anthropic API key, no "
-            "terminal. Needs the `claude` CLI installed and 'Allow MCP clients' enabled below."
+            "Runs the agent through the Claude Code CLI you are signed in to, so no API key is "
+            "needed. It reaches RawView's tools over MCP, which is switched on with it."
         ),
     ),
     ProviderPreset(
@@ -73,7 +73,7 @@ PRESETS: tuple[ProviderPreset, ...] = (
         base_url="",
         requires_key=True,
         suggested_model="claude-opus-5",
-        hint="Native Messages API: extended thinking, effort, and signed reasoning blocks.",
+        hint="Claude through the Anthropic API, with thinking and effort control. Needs an API key.",
     ),
     ProviderPreset(
         id="openai",
@@ -82,7 +82,7 @@ PRESETS: tuple[ProviderPreset, ...] = (
         base_url="https://api.openai.com/v1",
         requires_key=True,
         suggested_model="gpt-5",
-        hint="Uses your OpenAI API key.",
+        hint="",
     ),
     ProviderPreset(
         id="gemini",

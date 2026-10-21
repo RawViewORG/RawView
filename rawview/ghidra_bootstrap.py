@@ -39,6 +39,27 @@ DEFAULT_GHIDRA_ZIP_URL = (
     "https://github.com/NationalSecurityAgency/ghidra/releases/download/"
     "Ghidra_12.1.4_build/ghidra_12.1.4_PUBLIC_20260921.zip"
 )
+_OFFICIAL_RELEASES = "https://github.com/NationalSecurityAgency/ghidra/releases/download/"
+
+
+def ghidra_zip_url_override(configured: str | None) -> str:
+    """
+    The user's own download URL, or "" when they have none.
+
+    The Settings dialog used to save whatever was in its URL box, and the box was pre-filled with
+    the default of the day, so many rawview.env files pin an official release that has since been
+    superseded (and that predates its security fixes). An official release URL is therefore taken
+    as "no override"; only a URL somewhere else is the user's choice.
+    """
+    url = (configured or "").strip()
+    if not url or url.startswith(_OFFICIAL_RELEASES):
+        return ""
+    return url
+
+
+def ghidra_zip_url(configured: str | None) -> str:
+    """The zip to download: the user's override, else the release RawView is tested with."""
+    return ghidra_zip_url_override(configured) or DEFAULT_GHIDRA_ZIP_URL
 
 
 def is_valid_ghidra_root(path: Path) -> bool:
