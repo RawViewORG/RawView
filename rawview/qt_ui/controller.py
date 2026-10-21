@@ -68,7 +68,7 @@ class RawViewQtController(QObject):
     functions_updated = Signal(list)  # list[dict]
     decompiler_text = Signal(str)
     disassembly_text = Signal(str)
-    hex_dump_text = Signal(str)
+    hex_dump_ready = Signal(str, str)  # address it was read at, dump text
     strings_updated = Signal(list)
     imports_updated = Signal(list)
     exports_updated = Signal(list)
@@ -103,6 +103,11 @@ class RawViewQtController(QObject):
         self._current_address: str = ""
         self._hex_dump_size: int = 4096
         self._hex_dump_bpl: int = 16
+        # Bumped on every navigation. A view refresh still in flight for an older address (one that
+        # waited out an analysis, say) checks it before showing anything, so the panes never end up
+        # showing a different address than the one the user is on.
+        self._nav_seq = 0
+        self._nav_lock = threading.Lock()
         self.agent_memory = self._new_agent_memory()
         self._brain: AgentBrain | None = None
         self._mcp_endpoint: Any = None
@@ -186,25 +191,25 @@ class RawViewQtController(QObject):
 
             if not claude_code_available(self.settings.claude_code_path):
                 return (
-                    "The claude CLI was not found. Install Claude Code, or set its path in "
-                    "File -> Settings."
+                    "Claude Code (the claude command) was not found. Install it, or set its "
+                    "path in File > Settings."
                 )
             if not self.settings.rawview_mcp_enabled:
                 return (
-                    "Claude Code needs RawView's tools: turn on 'Allow MCP clients' in "
-                    "File -> Settings."
+                    "Claude Code reaches RawView's tools over MCP. Turn on 'Allow MCP clients' "
+                    "in File > Settings."
                 )
             return ""
         if preset.kind == "anthropic":
             if not self.settings.anthropic_api_key.strip():
-                return "Set ANTHROPIC_API_KEY in File → Settings."
+                return "Add an Anthropic API key in File > Settings, or choose another backend there."
             return ""
         if preset.requires_key and not self.settings.llm_api_key.strip():
-            return f"{preset.label} needs an API key. Set it in File → Settings."
+            return f"{preset.label} needs an API key. Add it in File > Settings."
         if not (self.settings.llm_base_url.strip() or preset.base_url):
-            return f"{preset.label} needs a base URL. Set it in File → Settings."
+            return f"{preset.label} needs a base URL. Add it in File > Settings."
         if not (self.settings.llm_model.strip() or preset.suggested_model):
-            return f"{preset.label} needs a model id. Set it in File → Settings."
+            return f"{preset.label} needs a model name. Add it in File > Settings."
         return ""
 
     def analysis_progress_file(self) -> Path:
@@ -244,12 +249,15 @@ class RawViewQtController(QObject):
             raw_classpath=self.settings.rawview_java_classpath,
             sandbox=self.settings.rawview_sandbox,
         )
-        self.status_message.emit("Starting Ghidra JVM...")
+        self._clear_stale_progress_file()
         self.bridge_state_changed.emit(BridgeState.STARTING.value)
-        self._bridge.start()
+        try:
+            self._bridge.start()
+        except Exception:
+            self.bridge_state_changed.emit(BridgeState.FAILED.value)
+            raise
         self._api = GhidraAPI(bridge=self._bridge)
         self.bridge_state_changed.emit(BridgeState.READY.value)
-        self.status_message.emit("Ghidra bridge ready.")
 
     def shutdown_bridge(self) -> None:
         if self._bridge is not None:
@@ -260,12 +268,45 @@ class RawViewQtController(QObject):
             self._bridge = None
             self._api = None
         self._active_program = ""
+        self._clear_stale_progress_file()
         self.bridge_state_changed.emit(BridgeState.STOPPED.value)
 
+    def _clear_stale_progress_file(self) -> None:
+        """A JVM that died mid-analysis leaves its progress file behind, which reads as a live run."""
+        try:
+            self.analysis_progress_file().unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    def cancel_analysis(self) -> None:
+        """Ask a running analysis (ours, the agent's, or a comparison's) to stop. Never blocks the GUI."""
+        api = self._api
+        if api is None:
+            return
+
+        def work() -> None:
+            try:
+                res = api.cancel_analysis()
+            except Exception as e:  # noqa: BLE001 - a dead bridge has nothing to cancel
+                logger.debug("cancel analysis", exc_info=True)
+                self.status_message.emit(f"Could not cancel: {e}")
+                return
+            if res.get("ok"):
+                self.status_message.emit("Cancelling analysis...")
+            elif res.get("reason") == "no_analysis_running":
+                self.status_message.emit("No analysis is running.")
+
+        threading.Thread(target=work, name="rawview-cancel", daemon=True).start()
+
     def navigate_to_address(self, address: str) -> None:
-        self._current_address = address.strip()
+        with self._nav_lock:
+            self._nav_seq += 1
+            self._current_address = address.strip()
         self.current_address_changed.emit(self._current_address)
         self._refresh_views_for_address(self._current_address)
+
+    def _nav_is_current(self, seq: int) -> bool:
+        return seq == self._nav_seq
 
     def _pick_initial_navigation_address(self, rows: list[dict[str, str]]) -> str:
         """Best address to show listing + decompiler after load/analyze (often user saw no output before)."""
@@ -296,29 +337,36 @@ class RawViewQtController(QObject):
         return ""
 
     def _refresh_views_for_address(self, address: str) -> None:
-        if not address or self._api is None:
+        """Re-read the listing, decompiler and xrefs for ``address``. The hex pane fetches its own."""
+        api = self._api
+        if not address or api is None:
             return
+        seq = self._nav_seq
 
         def work() -> None:
-            try:
-                listing = self._api.get_disassembly(address, 80)
-                self.disassembly_text.emit(listing)
+            # Each view is read and shown on its own, so a function Ghidra cannot decompile still
+            # gets its listing, and the failure shows in the pane it belongs to instead of a dialog.
+            steps = (
+                ("disassembly", lambda: api.get_disassembly(address, 80), self.disassembly_text.emit),
+                ("decompile", lambda: api.decompile_function(address), self.decompiler_text.emit),
+                ("xrefs", lambda: api.get_xrefs_to(address), self.xrefs_updated.emit),
+            )
+            for name, read, show in steps:
+                if not self._nav_is_current(seq):
+                    return
                 try:
-                    hx = self._api.get_hex_dump(address, self._hex_dump_size, self._hex_dump_bpl)
-                except Exception:
-                    logger.debug("hex dump", exc_info=True)
-                    hx = (
-                        "# Hex dump failed (rebuild Java bridge if this persists):\n"
-                        "#   python -m rawview.scripts.compile_java\n"
-                    )
-                self.hex_dump_text.emit(hx)
-                text = self._api.decompile_function(address)
-                self.decompiler_text.emit(text)
-                xr = self._api.get_xrefs_to(address)
-                self.xrefs_updated.emit(xr)
-            except Exception as e:
-                logger.exception("refresh views")
-                self.ghidra_task_failed.emit(str(e))
+                    value = read()
+                except Exception as e:  # noqa: BLE001 - reported in the pane, not raised
+                    logger.debug("refresh %s at %s", name, address, exc_info=True)
+                    if not self._nav_is_current(seq):
+                        return
+                    reason = str(e).strip().splitlines()[0] if str(e).strip() else e.__class__.__name__
+                    if name == "xrefs":
+                        value = []
+                    else:
+                        value = f"// Could not read {address}: {reason}"
+                if self._nav_is_current(seq):
+                    show(value)
 
         threading.Thread(target=work, name="rawview-ghidra-ui", daemon=True).start()
 
@@ -326,23 +374,28 @@ class RawViewQtController(QObject):
         self._hex_dump_size = max(64, min(int(max_bytes), 65536))
         self._hex_dump_bpl = max(1, min(int(bytes_per_line), 64))
 
-    def refresh_hex_view(self) -> None:
-        """Reload hex only (respects :attr:`_hex_dump_size` / :attr:`_hex_dump_bpl`)."""
-        addr = self._current_address.strip()
-        if not addr or self._api is None:
-            self.hex_dump_text.emit("")
+    def fetch_hex_dump(self, address: str) -> None:
+        """Read the hex window at ``address`` and answer with :attr:`hex_dump_ready`."""
+        addr = (address or "").strip()
+        api = self._api
+        if not addr or api is None:
+            self.hex_dump_ready.emit(addr, "")
             return
+        size, bpl = self._hex_dump_size, self._hex_dump_bpl
 
         def work() -> None:
             try:
-                assert self._api is not None
-                hx = self._api.get_hex_dump(addr, self._hex_dump_size, self._hex_dump_bpl)
-                self.hex_dump_text.emit(hx)
-            except Exception as e:
-                logger.exception("hex refresh")
-                self.ghidra_task_failed.emit(str(e))
+                text = api.get_hex_dump(addr, size, bpl)
+            except Exception as e:  # noqa: BLE001 - shown in the pane
+                logger.debug("hex dump at %s", addr, exc_info=True)
+                text = f"# Could not read {addr}: {str(e).strip().splitlines()[0] if str(e).strip() else e}"
+            self.hex_dump_ready.emit(addr, text)
 
-        threading.Thread(target=work, name="rawview-hex-refresh", daemon=True).start()
+        threading.Thread(target=work, name="rawview-hex", daemon=True).start()
+
+    def refresh_hex_view(self) -> None:
+        """Re-read the hex window at the current address."""
+        self.fetch_hex_dump(self._current_address)
 
     def advance_program_address(self, address: str, delta_bytes: int) -> str:
         if self._api is None:
@@ -362,7 +415,7 @@ class RawViewQtController(QObject):
             try:
                 self._ensure_bridge()
                 assert self._api is not None
-                self.status_message.emit(f"Opening {path}...")
+                self.status_message.emit(f"Opening {Path(path).name}...")
                 name = self._api.open_file(path)
                 rows = self._api.list_functions()
                 self._functions_cache = rows
@@ -373,20 +426,13 @@ class RawViewQtController(QObject):
                 start = self._pick_initial_navigation_address(rows)
                 if start:
                     self.navigate_to_address(start)
-                    self.status_message.emit(
-                        f"Imported: {name}. Run auto-analysis when you want Ghidra to finish full analysis."
-                    )
-                else:
-                    self.status_message.emit(
-                        f"Imported: {name} -  no address to show yet; run auto-analysis or enter an address."
-                    )
+                self.status_message.emit(f"Opened {name}.")
                 if after_success is not None:
                     after_success()
             except Exception as e:
                 logger.exception("open_binary")
                 self._active_program = ""
-                self.ghidra_task_failed.emit(str(e))
-                self.status_message.emit("Open failed.")
+                self.ghidra_task_failed.emit(f"Could not open {Path(path).name}.\n\n{e}")
 
         threading.Thread(target=work, name="rawview-open", daemon=True).start()
 
@@ -414,20 +460,19 @@ class RawViewQtController(QObject):
         with self._batch_lock:
             self._analysis_batch_paths = cleaned
             self._analysis_batch_next_index = 0
-        self.status_message.emit(f"Batch analysis queue: {len(cleaned)} file(s).")
+        self.status_message.emit(f"{len(cleaned)} file{'s' if len(cleaned) != 1 else ''} in the batch queue.")
         self._analysis_batch_emit_changed()
 
     def clear_analysis_batch(self) -> None:
         with self._batch_lock:
             self._analysis_batch_paths = []
             self._analysis_batch_next_index = 0
-        self.status_message.emit("Batch analysis queue cleared.")
         self._analysis_batch_emit_changed()
 
     def open_analysis_batch_next(self) -> None:
         with self._batch_lock:
             if self._analysis_batch_next_index >= len(self._analysis_batch_paths):
-                self.status_message.emit("Batch queue: no more files (or queue is empty).")
+                self.status_message.emit("The batch queue is finished.")
                 return
             path = self._analysis_batch_paths[self._analysis_batch_next_index]
             idx = self._analysis_batch_next_index
@@ -443,7 +488,7 @@ class RawViewQtController(QObject):
         """Open the queued binary at ``index`` and set the next cursor to ``index + 1`` (same as Open next, but explicit)."""
         with self._batch_lock:
             if index < 0 or index >= len(self._analysis_batch_paths):
-                self.status_message.emit("Batch queue: nothing at that index (or queue is empty).")
+                self.status_message.emit("That file is no longer in the batch queue.")
                 return
             path = self._analysis_batch_paths[index]
             idx = index
@@ -522,10 +567,9 @@ class RawViewQtController(QObject):
             try:
                 self._ensure_bridge()
                 assert self._api is not None
-                self.status_message.emit("Auto-analysis running...")
                 self.ghidra_analysis_begin.emit()
                 try:
-                    self._api.run_auto_analysis()
+                    result = self._api.run_auto_analysis()
                 finally:
                     self.ghidra_analysis_end.emit()
                 rows = self._api.list_functions()
@@ -538,10 +582,11 @@ class RawViewQtController(QObject):
                     start = self._pick_initial_navigation_address(rows)
                     if start:
                         self.navigate_to_address(start)
-                self.status_message.emit("Auto-analysis complete.")
+                done = "Analysis cancelled; results so far are kept" if result.get("cancelled") else "Analysis done"
+                self.status_message.emit(f"{done}: {len(rows):,} functions.")
             except Exception as e:
                 logger.exception("auto_analysis")
-                self.ghidra_task_failed.emit(str(e))
+                self.ghidra_task_failed.emit(f"Analysis failed.\n\n{e}")
 
         threading.Thread(target=work, name="rawview-analyze", daemon=True).start()
 
@@ -831,7 +876,7 @@ class RawViewQtController(QObject):
                 return
             claude_path = find_claude_cli(self.settings.claude_code_path)
             if not claude_path:
-                emit("agent_error", {"message": "The claude CLI was not found. Set its path in Settings."})
+                emit("agent_error", {"message": "Claude Code (the claude command) was not found. Set its path in Settings."})
                 return
             first_turn = self._claude_session is None or self._claude_session._session_id is None
             if self._claude_session is None:
@@ -862,9 +907,12 @@ class RawViewQtController(QObject):
                     stopped = self._agent_stop_event.is_set()
                     self._agent_stop_event.clear()
                     # Exactly one terminal event: error already sent above, else stopped or done.
+                    # (This sent agent_stopped on every turn as well as agent_done, so each
+                    # finished Claude Code answer ended with "Stopped." in the feed.)
                     if not errored:
-                        emit("agent_stopped", {"reason": "interrupted"} if stopped else {})
-                        if not stopped:
+                        if stopped:
+                            emit("agent_stopped", {"reason": "interrupt"})
+                        else:
                             emit("agent_done", {})
                     emit("agent_generating", {"active": False})
 
@@ -926,7 +974,7 @@ class RawViewQtController(QObject):
 
     def manual_rename_function(self, address: str, new_name: str) -> None:
         if self._api is None:
-            self.status_message.emit("Load a binary first (Browse / Open), then run auto-analysis if needed.")
+            self.status_message.emit("Open a binary first.")
             return
 
         def work() -> None:
@@ -943,17 +991,21 @@ class RawViewQtController(QObject):
 
     def refresh_control_flow_graph(self) -> None:
         addr = self._current_address
-        if not addr or self._api is None:
-            self.cfg_graph_updated.emit({"note": "Select a function address first.", "nodes": [], "edges": []})
+        api = self._api
+        if not addr or api is None:
+            self.cfg_graph_updated.emit({"error": "no_program", "nodes": [], "edges": []})
             return
+        seq = self._nav_seq
 
         def work() -> None:
             try:
-                assert self._api is not None
-                self.cfg_graph_updated.emit(self._api.get_control_flow_graph(addr))
-            except Exception as e:
-                logger.exception("cfg")
-                self.ghidra_task_failed.emit(str(e))
+                data = api.get_control_flow_graph(addr)
+            except Exception as e:  # noqa: BLE001 - shown in the CFG pane
+                logger.debug("cfg at %s", addr, exc_info=True)
+                data = {"error": "bridge_error", "hint": str(e)[:300], "nodes": [], "edges": []}
+            if self._nav_is_current(seq):
+                data["query_address"] = addr
+                self.cfg_graph_updated.emit(data)
 
         threading.Thread(target=work, name="rawview-cfg", daemon=True).start()
 
@@ -1081,7 +1133,6 @@ class RawViewQtController(QObject):
             return
         self._mcp_endpoint = endpoint
         self.mcp_state_changed.emit({"running": True, "port": port})
-        self.status_message.emit(f"MCP clients can now drive RawView (127.0.0.1:{port}).")
 
     def stop_mcp_endpoint(self) -> None:
         if self._mcp_endpoint is None:
@@ -1241,7 +1292,7 @@ class RawViewQtController(QObject):
 
     def apply_comment(self, address: str, text: str) -> None:
         if self._api is None:
-            self.status_message.emit("Load a binary first (Browse / Open), then run auto-analysis if needed.")
+            self.status_message.emit("Open a binary first.")
             return
 
         def work() -> None:
@@ -1277,18 +1328,17 @@ class RawViewQtController(QObject):
                 self._api.flush_program_to_disk()
                 meta = self._api.get_re_session_meta()
                 if not meta.get("projectName"):
-                    self.status_message.emit("Nothing to save: open a binary first.")
+                    self.status_message.emit("Open a binary first.")
                     return
                 folder = project_folder_from_re_meta(meta)
                 ui = self.collect_re_session_ui_hints()
                 manifest = build_session_manifest(java_meta=meta, ui=ui)
                 zip_ghidra_project_folder(project_folder=folder, manifest=manifest, dest_zip=dest)
-                self.status_message.emit(f"RE session saved ({dest.name}).")
+                self.status_message.emit(f"Session saved to {dest.name}.")
             except Exception as e:
                 logger.exception("save_re_session")
                 msg = str(e).strip() or e.__class__.__name__
-                self.ghidra_task_failed.emit(msg)
-                self.status_message.emit(f"Save RE session failed: {msg[:240]}")
+                self.ghidra_task_failed.emit(f"Could not save the session.\n\n{msg}")
 
         threading.Thread(target=work, name="rawview-save-re", daemon=True).start()
 
@@ -1345,14 +1395,13 @@ class RawViewQtController(QObject):
                     start = self._pick_initial_navigation_address(rows)
                     if start:
                         self.navigate_to_address(start)
-                self.status_message.emit(f"RE session loaded ({new_name}).")
+                self.status_message.emit(f"Session {new_name} opened.")
                 from rawview.re_session import mark_re_recovery_clean
 
                 mark_re_recovery_clean()
             except Exception as e:
                 logger.exception("load_re_session")
-                self.ghidra_task_failed.emit(str(e))
-                self.status_message.emit("Load RE session failed.")
+                self.ghidra_task_failed.emit(f"Could not open the session.\n\n{e}")
             finally:
                 if extract_root is not None:
                     remove_extract_root(extract_root)

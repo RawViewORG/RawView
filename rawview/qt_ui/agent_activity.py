@@ -11,6 +11,7 @@ turn starts and fades out when it ends, so the panel feels responsive rather tha
 from __future__ import annotations
 
 from PySide6.QtCore import QEasingCurve, QPropertyAnimation, Qt, QTimer
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel
 
 # One full braille spin. Ten frames at ~80ms reads as smooth without being frantic.
@@ -40,7 +41,6 @@ class AgentActivityBar(QFrame):
 
         self._status = QLabel("Thinking")
         self._status.setObjectName("agent_activity_status")
-        self._status.setSizePolicy(self._status.sizePolicy().horizontalPolicy(), self._status.sizePolicy().verticalPolicy())
         lay.addWidget(self._status, stretch=1)
 
         self._timer = QTimer(self)
@@ -54,6 +54,7 @@ class AgentActivityBar(QFrame):
         self._fade = QPropertyAnimation(self._opacity, b"opacity", self)
         self._fade.setDuration(180)
         self._fade.setEasingCurve(QEasingCurve.Type.InOutQuad)
+        self._fade.finished.connect(self._on_fade_finished)
 
         self.setVisible(False)
         self._apply_style()
@@ -63,9 +64,10 @@ class AgentActivityBar(QFrame):
         self._apply_style()
 
     def _apply_style(self) -> None:
+        tint = QColor(self._accent)
         self.setStyleSheet(
             "QFrame#agent_activity_bar {"
-            "  background: rgba(122,162,247,0.10);"
+            f"  background: rgba({tint.red()},{tint.green()},{tint.blue()},0.10);"
             f"  border: 1px solid {self._accent};"
             "  border-radius: 8px;"
             "}"
@@ -98,20 +100,13 @@ class AgentActivityBar(QFrame):
         if not self.isVisible() and not self._timer.isActive():
             return
         self._timer.stop()
-        try:
-            self._fade.stop()
-            self._fade.setStartValue(self._opacity.opacity())
-            self._fade.setEndValue(0.0)
-            self._fade.start()
-            self._fade.finished.connect(self._hide_after_fade)
-        except (RuntimeError, TypeError):
-            self.setVisible(False)
+        self._fade.stop()
+        self._fade.setStartValue(self._opacity.opacity())
+        self._fade.setEndValue(0.0)
+        self._fade.start()
 
-    def _hide_after_fade(self) -> None:
-        try:
-            self._fade.finished.disconnect(self._hide_after_fade)
-        except (RuntimeError, TypeError):
-            pass
+    def _on_fade_finished(self) -> None:
+        # Fade-in finishing leaves the bar at full opacity; only a finished fade-out hides it.
         if self._opacity.opacity() <= 0.01:
             self.setVisible(False)
 

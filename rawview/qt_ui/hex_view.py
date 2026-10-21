@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QSyntaxHighlighter, QTextCharFormat, QTextCursor
+from PySide6.QtCore import QTimer
+from PySide6.QtGui import QColor, QFont, QSyntaxHighlighter, QTextCharFormat
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
     QComboBox,
     QHBoxLayout,
-    QLabel,
     QLineEdit,
     QPlainTextEdit,
     QPushButton,
@@ -64,94 +63,102 @@ class _HexHighlighter(QSyntaxHighlighter):
 
 
 class HexViewPanel(QWidget):
-    """Toolbar + read-only hex dump; syncs with navigation and supports local refresh / paging."""
+    """
+    Toolbar + read-only hex dump.
+
+    With "Follow listing" on, the pane tracks the address the rest of the window is on. With it
+    off, the pane browses on its own: Go and paging move only the hex view. Every dump is tagged
+    with the address it was read at, and the pane shows only the one it last asked for, so a
+    navigation elsewhere no longer overwrites what an unfollowed pane is showing.
+    """
 
     def __init__(self, controller: RawViewQtController, mono_font: QFont, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._ctrl = controller
         self._highlighter: _HexHighlighter | None = None
+        self._requested = ""
         self._debounce = QTimer(self)
         self._debounce.setSingleShot(True)
         self._debounce.setInterval(220)
         self._debounce.timeout.connect(self._apply_options_and_refresh)
 
         row = QHBoxLayout()
-        row.addWidget(QLabel("Address"))
+        row.setSpacing(6)
         self._addr = QLineEdit()
-        self._addr.setPlaceholderText("Same as listing / Annotations Addr")
+        self._addr.setPlaceholderText("Address")
         self._addr.setClearButtonEnabled(True)
         self._addr.returnPressed.connect(self._go_address)
         row.addWidget(self._addr, stretch=2)
 
         self._btn_go = QPushButton("Go")
         self._btn_go.setAutoDefault(False)
-        self._btn_go.setToolTip("Jump listing, decompiler, and hex to this address.")
+        self._btn_go.setToolTip("Show the bytes at this address.")
         self._btn_go.clicked.connect(self._go_address)
         row.addWidget(self._btn_go)
 
-        self._btn_prev = QPushButton("◀ Page")
+        self._btn_prev = QPushButton("◀")
         self._btn_prev.setAutoDefault(False)
-        self._btn_prev.setToolTip("Move back one window (Size bytes) in memory.")
+        self._btn_prev.setToolTip("Previous page")
         self._btn_prev.clicked.connect(lambda: self._page(-1))
         row.addWidget(self._btn_prev)
 
-        self._btn_next = QPushButton("Page ▶")
+        self._btn_next = QPushButton("▶")
         self._btn_next.setAutoDefault(False)
-        self._btn_next.setToolTip("Move forward one window (Size bytes) in memory.")
+        self._btn_next.setToolTip("Next page")
         self._btn_next.clicked.connect(lambda: self._page(1))
         row.addWidget(self._btn_next)
 
         self._btn_refresh = QPushButton("Refresh")
         self._btn_refresh.setAutoDefault(False)
-        self._btn_refresh.clicked.connect(self._ctrl.refresh_hex_view)
+        self._btn_refresh.clicked.connect(self.refresh_if_visible)
         row.addWidget(self._btn_refresh)
 
-        row.addWidget(QLabel("Size"))
         self._size = QComboBox()
         for v in (256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536):
-            self._size.addItem(f"{v} B", v)
+            self._size.addItem(f"{v:,} bytes" if v < 1024 else f"{v // 1024} KB", v)
         self._size.setCurrentIndex(4)  # 4096
+        self._size.setToolTip("Page size")
         self._size.currentIndexChanged.connect(lambda _i: self._debounce.start())
         row.addWidget(self._size)
 
-        row.addWidget(QLabel("Cols"))
         self._cols = QComboBox()
         for v in (8, 16, 32, 64):
-            self._cols.addItem(str(v), v)
+            self._cols.addItem(f"{v} per row", v)
         self._cols.setCurrentIndex(1)  # 16
         self._cols.currentIndexChanged.connect(lambda _i: self._debounce.start())
         row.addWidget(self._cols)
 
         self._follow = QCheckBox("Follow listing")
         self._follow.setChecked(True)
-        self._follow.setToolTip("When on, hex address tracks the current listing selection.")
+        self._follow.setToolTip(
+            "On: the hex view moves with the rest of the window. "
+            "Off: it stays where you put it, and Go and paging move only this view."
+        )
         self._follow.toggled.connect(self._on_follow_toggled)
         row.addWidget(self._follow)
 
         self._btn_copy = QPushButton("Copy")
         self._btn_copy.setAutoDefault(False)
-        self._btn_copy.setToolTip("Copy selection, or entire dump if nothing selected.")
+        self._btn_copy.setToolTip("Copy the selection, or the whole page if nothing is selected.")
         self._btn_copy.clicked.connect(self._copy_selection_or_all)
         row.addWidget(self._btn_copy)
 
-        self._btn_copy_hex = QPushButton("Copy hex")
+        self._btn_copy_hex = QPushButton("Copy bytes")
         self._btn_copy_hex.setAutoDefault(False)
-        self._btn_copy_hex.setToolTip("Copy only hex bytes (no addresses) from selection or full view.")
+        self._btn_copy_hex.setToolTip("Copy just the hex bytes, without addresses or text, as \"4D 5A 90 00\".")
         self._btn_copy_hex.clicked.connect(self._copy_hex_only)
         row.addWidget(self._btn_copy_hex)
 
         self._btn_patch = QPushButton("Patch...")
         self._btn_patch.setAutoDefault(False)
-        self._btn_patch.setToolTip(
-            "Write bytes, or assemble an instruction, at the address of the line the cursor is on."
-        )
+        self._btn_patch.setToolTip("Write bytes, or assemble an instruction, at the row the cursor is on.")
         self._btn_patch.clicked.connect(self._open_patch)
         row.addWidget(self._btn_patch)
 
         self._edit = QPlainTextEdit()
         self._edit.setReadOnly(True)
         self._edit.setFont(mono_font)
-        self._edit.setPlaceholderText("Load a binary and navigate to an address.")
+        self._edit.setPlaceholderText("Open a binary to see its bytes.")
         self._edit.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
         self._edit.setCursorWidth(2)
 
@@ -161,8 +168,9 @@ class HexViewPanel(QWidget):
         vl.addWidget(self._edit, stretch=1)
 
         self.apply_theme(controller.settings.rawview_theme)
-        self._ctrl.hex_dump_text.connect(self._on_dump_text)
+        self._ctrl.hex_dump_ready.connect(self._on_dump)
         self._ctrl.current_address_changed.connect(self._on_listing_address)
+        self._ctrl.patch_applied.connect(lambda r: self.refresh_if_visible() if r.get("ok") else None)
         self._ctrl.set_hex_view_options(self._size_bytes(), self._cols_value())
 
     def address_at_cursor(self) -> str:
@@ -175,15 +183,18 @@ class HexViewPanel(QWidget):
                 return head
         return self._addr.text().strip() or self._ctrl.current_address
 
+    def set_text_font(self, font: QFont) -> None:
+        self._edit.setFont(font)
+
     def _open_patch(self) -> None:
         from rawview.qt_ui.patch_dialog import open_patch_dialog
 
         open_patch_dialog(self, self._ctrl, self.address_at_cursor(), self._edit.font())
 
     def _on_follow_toggled(self, on: bool) -> None:
-        if on:
+        if on and self._ctrl.current_address:
             self._addr.setText(self._ctrl.current_address)
-            self._debounce.start()
+            self._request(self._ctrl.current_address)
 
     def apply_theme(self, theme_id: str) -> None:
         pal = pseudocode_palette(theme_id)
@@ -192,17 +203,31 @@ class HexViewPanel(QWidget):
         else:
             self._highlighter.set_palette(pal)
 
-    def _on_dump_text(self, text: str) -> None:
+    def _request(self, address: str) -> None:
+        a = address.strip()
+        if not a:
+            return
+        self._requested = a
+        self._ctrl.set_hex_view_options(self._size_bytes(), self._cols_value())
+        self._ctrl.fetch_hex_dump(a)
+
+    def _on_dump(self, address: str, text: str) -> None:
+        # Dumps for other addresses are someone else's (a refresh after a patch while this pane
+        # browses elsewhere, or a request this pane has since moved on from).
+        if address != self._requested:
+            return
+        bar = self._edit.verticalScrollBar()
+        keep = bar.value() if self._edit.toPlainText() and text.startswith("# base") else 0
         self._edit.setPlainText(text)
-        if self._highlighter is not None:
-            self._highlighter.rehighlight()
+        bar.setValue(min(keep, bar.maximum()))
 
     def _on_listing_address(self, addr: str) -> None:
         a = addr.strip()
-        if not a:
+        if not a or not self._follow.isChecked():
             return
-        if self._follow.isChecked():
-            self._addr.setText(a)
+        self._addr.setText(a)
+        if self.isVisible():
+            self._request(a)
 
     def _size_bytes(self) -> int:
         v = self._size.currentData()
@@ -225,34 +250,36 @@ class HexViewPanel(QWidget):
         self._debounce.start()
 
     def _apply_options_and_refresh(self) -> None:
-        self._ctrl.set_hex_view_options(self._size_bytes(), self._cols_value())
-        self._ctrl.refresh_hex_view()
+        self.refresh_if_visible()
 
     def _go_address(self) -> None:
         a = self._addr.text().strip()
-        if a:
-            self._ctrl.set_hex_view_options(self._size_bytes(), self._cols_value())
+        if not a:
+            return
+        if self._follow.isChecked():
             self._ctrl.navigate_to_address(a)
+        else:
+            self._request(a)
 
     def _page(self, direction: int) -> None:
         base = self._addr.text().strip() or self._ctrl.current_address
         if not base:
             return
-        self._ctrl.set_hex_view_options(self._size_bytes(), self._cols_value())
-        naddr = self._ctrl.advance_program_address(base, direction * self._size_bytes())
-        if not naddr.strip():
+        naddr = self._ctrl.advance_program_address(base, direction * self._size_bytes()).strip()
+        if not naddr:
             return
-        self._ctrl.navigate_to_address(naddr)
+        self._addr.setText(naddr)
+        if self._follow.isChecked():
+            self._ctrl.navigate_to_address(naddr)
+        else:
+            self._request(naddr)
 
     def _copy_selection_or_all(self) -> None:
         c = self._edit.textCursor()
         if c.hasSelection():
             self._edit.copy()
         else:
-            self._edit.selectAll()
-            self._edit.copy()
-            c2 = QTextCursor(self._edit.document())
-            self._edit.setTextCursor(c2)
+            QApplication.clipboard().setText(self._edit.toPlainText())
 
     def _copy_hex_only(self) -> None:
         text = self._edit.textCursor().selectedText() if self._edit.textCursor().hasSelection() else self._edit.toPlainText()
@@ -277,6 +304,10 @@ class HexViewPanel(QWidget):
         QApplication.clipboard().setText(" ".join(pairs))
 
     def refresh_if_visible(self) -> None:
-        """Call when the Hex tab becomes active (e.g. after switching tabs)."""
-        self._ctrl.set_hex_view_options(self._size_bytes(), self._cols_value())
-        self._ctrl.refresh_hex_view()
+        """Re-read the page this pane is on (called when the Hex tab becomes active)."""
+        target = self._addr.text().strip() if not self._follow.isChecked() else ""
+        target = target or self._ctrl.current_address or self._addr.text().strip()
+        if target:
+            if self._follow.isChecked():
+                self._addr.setText(target)
+            self._request(target)

@@ -46,7 +46,7 @@ class PatchesPanel(QWidget):
     def __init__(self, mono_font: QFont | None = None, parent: QWidget | None = None) -> None:
         super().__init__(parent)
 
-        self._summary = QLabel("No patches.")
+        self._summary = QLabel("Open a binary to see its patches.")
         self._summary.setWordWrap(True)
 
         self._table = QTableWidget(0, len(_COLUMNS))
@@ -69,14 +69,14 @@ class PatchesPanel(QWidget):
 
         self._btn_revert = QPushButton("Revert selected")
         self._btn_revert.setAutoDefault(False)
-        self._btn_revert.setToolTip("Put the original file bytes back at this address.")
+        self._btn_revert.setToolTip("Put the original bytes back for the selected run.")
         self._btn_revert.clicked.connect(self._on_revert)
 
         self._btn_export = QPushButton("Export patched binary...")
         self._btn_export.setAutoDefault(False)
         self._btn_export.setToolTip(
-            "Write the imported file back out with every patch applied. Headers and unmapped "
-            "regions are preserved, so the result still runs."
+            "Write the original file back out with every patch applied. Headers and unmapped "
+            "regions are kept as they were, so the result still loads and runs."
         )
         self._btn_export.clicked.connect(self.export_requested)
 
@@ -114,15 +114,18 @@ class PatchesPanel(QWidget):
         self._table.resizeColumnsToContents()
 
         if payload.get("error"):
-            self._summary.setText(f"Could not read patches: {payload['error']}")
+            err = str(payload["error"])
+            self._summary.setText(
+                "Open a binary to see its patches." if err == "no_program" else f"Could not read patches: {err}"
+            )
         elif not runs:
-            self._summary.setText("No patches. Bytes match the file this program was imported from.")
+            self._summary.setText("No patches: every byte matches the original file.")
         else:
             count = int(payload.get("count", len(runs)) or len(runs))
             total = sum(int(r.get("length", 0) or 0) for r in runs)
             text = f"{count} changed run{'s' if count != 1 else ''}, {total} byte{'s' if total != 1 else ''}."
             if payload.get("truncated"):
-                text += " Listing stopped at the cap; there are more."
+                text += " Only the first runs are listed."
             self._summary.setText(text)
         self._sync_buttons()
 
@@ -138,7 +141,7 @@ class PatchesPanel(QWidget):
 
     def _sync_buttons(self) -> None:
         self._btn_revert.setEnabled(self._selected_run() is not None)
-        self._btn_export.setEnabled(self._table.rowCount() >= 0)
+        self._btn_export.setEnabled(self._table.rowCount() > 0)
 
     def _on_revert(self) -> None:
         run = self._selected_run()

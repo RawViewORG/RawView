@@ -33,17 +33,37 @@ _SECTIONS = (
 )
 
 
+_IDLE = "Compare the open binary with another build or sample, function by function."
+
+_ERRORS = {
+    "no_program": "Open a binary first.",
+    "analysis_cancelled": "Comparison cancelled.",
+    "no_comparison": "Pick a second binary to compare with.",
+}
+
+
+def _error_text(payload: dict[str, Any]) -> str:
+    err = str(payload.get("error", ""))
+    hint = str(payload.get("hint") or payload.get("message") or "").strip()
+    if err in _ERRORS:
+        return _ERRORS[err]
+    if err == "bridge_error":
+        return f"The comparison failed: {hint}" if hint else "The comparison failed."
+    return f"{err}: {hint}" if hint else err
+
+
 class DiffPanel(QWidget):
     """Pick a second binary, compare, and list what differs."""
 
     navigate_requested = Signal(str)
     compare_requested = Signal()
     close_comparison_requested = Signal()
+    cancel_requested = Signal()
 
     def __init__(self, mono_font: QFont | None = None, parent: QWidget | None = None) -> None:
         super().__init__(parent)
 
-        self._summary = QLabel("Compare the loaded program against another binary.")
+        self._summary = QLabel(_IDLE)
         self._summary.setWordWrap(True)
 
         self._btn_compare = QPushButton("Compare with binary...")
@@ -58,6 +78,12 @@ class DiffPanel(QWidget):
         self._btn_close.setEnabled(False)
         self._btn_close.clicked.connect(self.close_comparison_requested)
 
+        self._btn_cancel = QPushButton("Cancel")
+        self._btn_cancel.setAutoDefault(False)
+        self._btn_cancel.setToolTip("Stop analyzing the second binary.")
+        self._btn_cancel.setVisible(False)
+        self._btn_cancel.clicked.connect(self._on_cancel)
+
         self._table = QTableWidget(0, len(_COLUMNS))
         self._table.setHorizontalHeaderLabels(list(_COLUMNS))
         self._table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -71,6 +97,7 @@ class DiffPanel(QWidget):
 
         row = QHBoxLayout()
         row.addWidget(self._btn_compare)
+        row.addWidget(self._btn_cancel)
         row.addWidget(self._btn_close)
         row.addStretch(1)
 
@@ -83,19 +110,28 @@ class DiffPanel(QWidget):
     def set_busy(self, message: str) -> None:
         self._summary.setText(message)
         self._btn_compare.setEnabled(False)
+        # Only the analysis step can be cancelled; import and the diff itself are quick.
+        self._btn_cancel.setVisible(message.startswith("Analyzing"))
+        self._btn_cancel.setEnabled(True)
 
     def clear(self) -> None:
         self._table.setRowCount(0)
-        self._summary.setText("Compare the loaded program against another binary.")
+        self._summary.setText(_IDLE)
         self._btn_compare.setEnabled(True)
+        self._btn_cancel.setVisible(False)
         self._btn_close.setEnabled(False)
+
+    def _on_cancel(self) -> None:
+        self._btn_cancel.setEnabled(False)
+        self._summary.setText("Cancelling...")
+        self.cancel_requested.emit()
 
     def load(self, payload: dict[str, Any]) -> None:
         self._btn_compare.setEnabled(True)
+        self._btn_cancel.setVisible(False)
         if payload.get("error"):
             self._table.setRowCount(0)
-            hint = payload.get("hint") or ""
-            self._summary.setText(f"{payload['error']}{': ' + hint if hint else ''}")
+            self._summary.setText(_error_text(payload))
             return
 
         self._table.setSortingEnabled(False)
@@ -136,7 +172,7 @@ class DiffPanel(QWidget):
             f"{only_a} only here, {only_b} only there."
         )
         if payload.get("truncated"):
-            text += " Listing capped; there are more."
+            text += " Only the first differences are listed."
         self._summary.setText(text)
 
     def _on_double_click(self, row: int, _column: int) -> None:

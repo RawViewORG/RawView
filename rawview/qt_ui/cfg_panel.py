@@ -6,9 +6,9 @@ from typing import Any
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import (
+    QFont,
     QBrush,
     QColor,
-    QFont,
     QPainter,
     QPainterPath,
     QPen,
@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from rawview.qt_ui.fonts import mono_font
 from rawview.qt_ui.themes import CfgPalette, cfg_palette
 
 _NODE_W = 300
@@ -35,6 +36,28 @@ _MAX_INSNS = 16
 _PAD_BOTTOM = 8
 _COL_GAP = 60
 _ROW_GAP = 72
+
+
+_FONTS: dict[tuple[float, bool], QFont] = {}
+
+
+def _font(size: float, *, bold: bool = False) -> QFont:
+    """Painter fonts, built once: paint() runs for every block on every repaint."""
+    key = (size, bold)
+    f = _FONTS.get(key)
+    if f is None:
+        f = _FONTS[key] = mono_font(size, bold=bold)
+    return f
+
+
+def _norm_addr(text: str) -> str:
+    """``0x00401000``, ``00401000`` and ``ram:00401000`` all compare equal."""
+    t = (text or "").strip().lower()
+    if ":" in t:
+        t = t.rsplit(":", 1)[1]
+    if t.startswith("0x"):
+        t = t[2:]
+    return t.lstrip("0") or ("0" if t else "")
 
 
 def _node_height(total_insns: int, expanded: bool = False) -> float:
@@ -73,7 +96,7 @@ class _BlockItem(QGraphicsRectItem):
 
     def paint(self, painter: QPainter, option, widget=None) -> None:
         r = self.rect()
-        w, h = r.width(), r.height()
+        w = r.width()
         p = self._palette
 
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -90,9 +113,7 @@ class _BlockItem(QGraphicsRectItem):
         painter.setPen(QPen(QColor(p.header_sep), 0.5))
         painter.drawLine(QPointF(0, _HEADER_H), QPointF(w, _HEADER_H))
 
-        hfont = QFont("Consolas", 8)
-        hfont.setBold(True)
-        painter.setFont(hfont)
+        painter.setFont(_font(8, bold=True))
         painter.setPen(QColor(p.text_header))
         painter.drawText(
             QRectF(4, 0, w - 8, _HEADER_H),
@@ -100,8 +121,7 @@ class _BlockItem(QGraphicsRectItem):
             f"{self._addr}  [{self._total} insns]",
         )
 
-        bfont = QFont("Consolas", 8)
-        painter.setFont(bfont)
+        painter.setFont(_font(8))
         shown = self._insns if self._expanded else self._insns[:_MAX_INSNS]
         for i, insn in enumerate(shown):
             iy = float(_HEADER_H + i * _LINE_H)
@@ -123,13 +143,20 @@ class _BlockItem(QGraphicsRectItem):
 
         if not self._expanded and self._total > _MAX_INSNS:
             iy = float(_HEADER_H + _MAX_INSNS * _LINE_H)
-            painter.setFont(bfont)
+            painter.setFont(_font(8))
             painter.setPen(QColor(p.text_more))
             painter.drawText(
                 QRectF(4, iy, w - 8, _LINE_H),
                 Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-                f"… {self._total - _MAX_INSNS} more  [click to expand]",
+                f"... {self._total - _MAX_INSNS} more (click to show)",
             )
+
+    @property
+    def address(self) -> str:
+        return str(self._addr)
+
+    def instruction_addresses(self) -> set[str]:
+        return {_norm_addr(str(i.get("addr", ""))) for i in self._insns}
 
     def mousePressEvent(self, event) -> None:
         self._pressed_pos = event.pos()
@@ -196,42 +223,73 @@ class CfgPanel(QWidget):
         super().__init__()
         self._theme_id = "tokyo_night"
         self._palette = cfg_palette(self._theme_id)
+        self._last_data: dict[str, Any] | None = None
+        self._blocks: list[_BlockItem] = []
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         self._scene = QGraphicsScene(self)
         self._view = _PanZoomView(self._scene, self._palette)
+        self._view.setToolTip("Scroll to zoom, drag to pan, click a block to go to it.")
         layout.addWidget(self._view, stretch=1)
         self._status = QLabel()
         self._status.setStyleSheet(f"color: {self._palette.text_more}; font-size: 10px; padding: 1px 6px;")
         layout.addWidget(self._status)
-        self._show_placeholder()
+        self._show_placeholder("Open a binary and go to a function to see its control flow.")
 
     def set_theme(self, theme_id: str) -> None:
         self._theme_id = theme_id
         self._palette = cfg_palette(theme_id)
         self._view.setBackgroundBrush(QBrush(QColor(self._palette.bg)))
         self._status.setStyleSheet(f"color: {self._palette.text_more}; font-size: 10px; padding: 1px 6px;")
-        # Reload the current graph with new colors
-        if hasattr(self, '_last_data') and self._last_data:
-            self.load_cfg_json(self._last_data)
+        if self._last_data:
+            data, self._last_data = self._last_data, None
+            self.load_cfg_json(data)
 
-    def _show_placeholder(self, msg: str = "Select a function; the CFG renders automatically.") -> None:
-        self._scene.clear()
+    def _show_placeholder(self, msg: str) -> None:
         from PySide6.QtWidgets import QGraphicsTextItem
+
+        self._scene.clear()
+        self._blocks = []
         t = QGraphicsTextItem(msg)
         t.setDefaultTextColor(QColor(self._palette.text_more))
-        f = QFont("Consolas", 9)
-        t.setFont(f)
+        t.setFont(mono_font(9))
         self._scene.addItem(t)
+        self._scene.setSceneRect(t.boundingRect())
+        self._view.resetTransform()
+        self._view._zoom = 1.0
         self._status.clear()
 
-    def load_cfg_json(self, data: dict[str, Any]) -> None:
-        self._last_data = data
-        self._scene.clear()
+    @staticmethod
+    def _same_graph(a: dict[str, Any] | None, b: dict[str, Any]) -> bool:
+        if not a:
+            return False
+        ids = lambda d: [n.get("id") for n in d.get("nodes") or []]  # noqa: E731
+        return a.get("entry") == b.get("entry") and ids(a) == ids(b)
 
-        if data.get("error") == "no_function":
-            self._show_placeholder("No function at the selected address.")
+    def load_cfg_json(self, data: dict[str, Any]) -> None:
+        # Clicking a block navigates, and navigating re-fetches the graph. When it comes back as
+        # the same function, rebuilding would throw away the user's zoom and scroll on every
+        # click, so only the selection moves.
+        if self._same_graph(self._last_data, data):
+            self._last_data = data
+            self._select_address(str(data.get("query_address", "")))
+            return
+        self._last_data = data
+
+        err = data.get("error")
+        if err == "no_function":
+            self._last_data = None
+            self._show_placeholder("No function contains this address.")
+            return
+        if err == "no_program":
+            self._last_data = None
+            self._show_placeholder("Open a binary and go to a function to see its control flow.")
+            return
+        if err:
+            self._last_data = None
+            hint = data.get("hint") or ""
+            self._show_placeholder(f"Could not build the graph: {hint or err}")
             return
 
         nodes: list[dict[str, Any]] = data.get("nodes", [])
@@ -241,9 +299,12 @@ class CfgPanel(QWidget):
         truncated: bool = bool(data.get("truncated", False))
 
         if not nodes:
-            self._show_placeholder(f"No basic blocks found for {fn_name!r}.")
+            self._last_data = None
+            self._show_placeholder(f"{fn_name or 'This function'} has no basic blocks.")
             return
 
+        self._scene.clear()
+        self._blocks = []
         node_ids = {n["id"] for n in nodes}
         layers = self._assign_layers(nodes, edges, entry, node_ids)
         positions, node_h = self._compute_positions(nodes, layers)
@@ -262,16 +323,38 @@ class CfgPanel(QWidget):
             h = node_h[nid]
             item = _BlockItem(node, x, y, h, pal, self._navigate)
             self._scene.addItem(item)
+            self._blocks.append(item)
 
         self._scene.setSceneRect(self._scene.itemsBoundingRect().adjusted(-50, -50, 50, 50))
+        self._view.resetTransform()
         self._view.fitInView(self._scene.sceneRect(), Qt.AspectRatioMode.KeepAspectRatio)
+        # A big function fitted whole is too small to read; start legible at the entry block.
+        if self._view.transform().m11() < 0.45:
+            self._view.resetTransform()
+            self._view.scale(0.75, 0.75)
+            first = next((b for b in self._blocks if b.address == entry), None)
+            if first is not None:
+                self._view.centerOn(first.sceneBoundingRect().center().x(), first.sceneBoundingRect().top() + 120)
         self._view._zoom = 1.0
+        self._select_address(str(data.get("query_address", "")))
 
         trunc = "  (truncated: too many blocks)" if truncated else ""
-        self._status.setText(
-            f"{fn_name}  ·  {len(nodes)} blocks  ·  {len(edges)} edges{trunc}"
-            f"  ·  scroll=zoom  drag=pan  click block=navigate"
-        )
+        self._status.setText(f"{fn_name}  ·  {len(nodes)} blocks  ·  {len(edges)} edges{trunc}")
+
+    def _select_address(self, address: str) -> None:
+        """Select the block holding ``address`` (its start, or any instruction in it)."""
+        want = _norm_addr(address)
+        if not want:
+            return
+        hit = None
+        for b in self._blocks:
+            if _norm_addr(b.address) == want or want in b.instruction_addresses():
+                hit = b
+                break
+        self._scene.clearSelection()
+        if hit is not None:
+            hit.setSelected(True)
+            self._view.ensureVisible(hit, 40, 40)
 
     def _navigate(self, addr: str) -> None:
         self.navigate_requested.emit(addr)

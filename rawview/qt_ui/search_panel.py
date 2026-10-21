@@ -48,7 +48,7 @@ class SearchPanel(QWidget):
         self._pending_query = ""
 
         self._query = QLineEdit()
-        self._query.setPlaceholderText("Search functions, symbols, strings, imports, exports, data...")
+        self._query.setPlaceholderText("Name, string or address fragment")
         self._query.setClearButtonEnabled(True)
         self._query.returnPressed.connect(self._run_search)
         self._query.textChanged.connect(self._on_text_changed)
@@ -71,7 +71,7 @@ class SearchPanel(QWidget):
             self._boxes.append((box, token))
         kinds_row.addStretch(1)
 
-        self._summary = QLabel("Type to search the loaded program.")
+        self._summary = QLabel("")
         self._summary.setWordWrap(True)
 
         self._table = QTableWidget(0, len(_COLUMNS))
@@ -115,7 +115,7 @@ class SearchPanel(QWidget):
         query = self._query.text().strip()
         if not query:
             self._table.setRowCount(0)
-            self._summary.setText("Type to search the loaded program.")
+            self._summary.setText("")
             return
         if not [box for box, _ in self._boxes if box.isChecked()]:
             self._table.setRowCount(0)
@@ -152,14 +152,14 @@ class SearchPanel(QWidget):
 
         if payload.get("error"):
             self._summary.setText(
-                "Load a binary first." if payload["error"] == "no_program" else str(payload["error"])
+                "Open a binary first." if payload["error"] == "no_program" else str(payload["error"])
             )
             return
         count = int(payload.get("count", len(results)) or 0)
         truncated = payload.get("truncated") or {}
-        text = f"{count} result{'s' if count != 1 else ''} for {query}."
+        text = f"{count:,} result{'s' if count != 1 else ''} for \u201c{query}\u201d."
         if isinstance(truncated, dict) and truncated:
-            text += " Capped in: " + ", ".join(sorted(truncated)) + "."
+            text += " More matches in " + ", ".join(sorted(truncated)) + " than are listed."
         self._summary.setText(text)
 
     def _on_double_click(self, row: int, _column: int) -> None:

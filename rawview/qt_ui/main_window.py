@@ -7,6 +7,7 @@ import html
 import json
 import math
 import re
+import time
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -17,8 +18,6 @@ from PySide6.QtCore import (
     QEvent,
     QEventLoop,
     QObject,
-    QEasingCurve,
-    QPropertyAnimation,
     QSettings,
     QSize,
     QTimer,
@@ -30,8 +29,6 @@ from PySide6.QtGui import (
     QAction,
     QFont,
     QGuiApplication,
-    QKeySequence,
-    QShortcut,
     QTextCursor,
     QTextDocumentFragment,
     QTextOption,
@@ -44,7 +41,6 @@ from PySide6.QtWidgets import (
     QDockWidget,
     QFileDialog,
     QFrame,
-    QGraphicsOpacityEffect,
     QHBoxLayout,
     QHeaderView,
     QInputDialog,
@@ -65,6 +61,7 @@ from PySide6.QtWidgets import (
     QTableWidgetItem,
     QTextBrowser,
     QTextEdit,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -91,6 +88,7 @@ from rawview.qt_ui.themes import (
     pseudocode_palette,
 )
 from rawview.qt_ui.branding import load_app_icon
+from rawview.qt_ui.fonts import mono_css, mono_font
 from rawview.qt_ui.work_dock import WorkDockPanel
 
 # Bump when dock/splitter serialization is incompatible - v1 layouts from wide monitors could force a
@@ -113,7 +111,7 @@ def _highlight_code(code: str, lang: str, *, style: str) -> str:
         from pygments.util import ClassNotFound
     except Exception:  # noqa: BLE001 - pygments optional; degrade gracefully
         body = html.escape(code).replace("\n", "<br/>")
-        return f'<span style="font-family:Consolas,monospace;">{body}</span>'
+        return f'<span style="font-family:{mono_css()};">{body}</span>'
     try:
         lexer = get_lexer_by_name(lang) if lang else guess_lexer(code)
     except (ClassNotFound, ValueError):
@@ -121,15 +119,15 @@ def _highlight_code(code: str, lang: str, *, style: str) -> str:
             lexer = get_lexer_by_name("text")
         except ClassNotFound:
             body = html.escape(code).replace("\n", "<br/>")
-            return f'<span style="font-family:Consolas,monospace;">{body}</span>'
+            return f'<span style="font-family:{mono_css()};">{body}</span>'
     try:
         out = highlight(code, lexer, HtmlFormatter(noclasses=True, nowrap=True, style=style))
     except Exception:  # noqa: BLE001
         body = html.escape(code).replace("\n", "<br/>")
-        return f'<span style="font-family:Consolas,monospace;">{body}</span>'
+        return f'<span style="font-family:{mono_css()};">{body}</span>'
     out = out.replace("\n", "<br/>")
     return (
-        '<span style="font-family:Consolas,monospace; font-size:9.5pt;">' + out + "</span>"
+        f'<span style="font-family:{mono_css()}; font-size:9.5pt;">' + out + "</span>"
     )
 
 
@@ -154,7 +152,7 @@ def _inline_html(inner: str) -> str:
     # code blocks -> inline monospace, newlines kept as breaks
     def _pre(mm):
         body = re.sub(r"(?is)<[^>]+>", "", mm.group(1))
-        return '<br/><span style="font-family:Consolas,monospace;">' + body.replace("\n", "<br/>") + "</span><br/>"
+        return f'<br/><span style="font-family:{mono_css()};">' + body.replace("\n", "<br/>") + "</span><br/>"
     t = re.sub(r"(?is)<pre[^>]*>(.*?)</pre>", _pre, t)
     # paragraphs -> break-separated inline
     t = re.sub(r"(?is)<p[^>]*>", "", t)
@@ -204,8 +202,16 @@ class MainWindow(QMainWindow):
         self._nav_history: list[str] = []
         self._nav_pos: int = -1
         self._nav_jumping: bool = False
-        self._editor_font_size: int = 10
+        try:
+            self._editor_font_size = max(6, min(24, int(self._ui_settings.value("editor_font_size", 10))))
+        except (TypeError, ValueError):
+            self._editor_font_size = 10
+        # Background failures arrive in bursts (one per worker that hit the same dead bridge);
+        # only one dialog is shown at a time and repeats go to the status bar.
+        self._error_box: QMessageBox | None = None
+        self._last_error: tuple[str, float] = ("", 0.0)
 
+        self.setAcceptDrops(True)  # drop a binary anywhere on the window to open it
         self._build_central()
         self._build_docks()
         self._install_layout_save_event_filters()
@@ -213,14 +219,10 @@ class MainWindow(QMainWindow):
         self._build_menu()
 
         self.setStatusBar(QStatusBar())
-        self.statusBar().showMessage(
-            "Ready: Ghidra manual RE - use Cursor chat beside this app for AI help (no in-app agent in this build)."
-            if self._no_agent
-            else "Ready: manual RE; agent optional (configure ANTHROPIC_API_KEY)."
-        )
         self._tip_label = QLabel("")
-        self._tip_label.setStyleSheet("color: #e0af68; padding-left: 12px; max-width: 520px;")
+        self._tip_label.setMaximumWidth(520)
         self._analysis_ui_active = False
+        self._analysis_external = False
         self._build_status_metrics_strip()
         self.statusBar().addPermanentWidget(self._status_metrics_container)
         self.statusBar().addPermanentWidget(self._tip_label)
@@ -449,9 +451,8 @@ class MainWindow(QMainWindow):
 
     def _sync_menu_action_shortcuts(self) -> None:
         ov = load_shortcut_map(self._ui_settings)
-        self._act_open.setShortcut(effective_sequence("open_binary", ov))
-        self._act_settings.setShortcut(effective_sequence("open_settings", ov))
-        self._act_quit.setShortcut(effective_sequence("quit", ov))
+        for sid, act in self._menu_shortcut_actions().items():
+            act.setShortcut(effective_sequence(sid, ov))
 
     def _register_shortcuts(self) -> None:
         sc = self._shortcut_controller
@@ -472,14 +473,8 @@ class MainWindow(QMainWindow):
             sc.register("run_agent", self._send_agent)
             sc.register("stop_agent", self._ctrl.interrupt_agent)
             sc.register("toggle_agent_dock", lambda: self._toggle_dock(self._dock_agent))  # type: ignore[arg-type]
-        sc.register("run_auto_analysis", self._on_run_auto_analysis)
         sc.register("toggle_file_dock", lambda: self._toggle_dock(self._dock_file))
         sc.register("toggle_work_dock", lambda: self._toggle_dock(self._dock_work))
-        sc.register("jump_to_address", self._jump_to_address)
-        sc.register("nav_back", self._nav_back)
-        sc.register("nav_forward", self._nav_forward)
-        sc.register("font_size_up", lambda: self._change_editor_font_size(1))
-        sc.register("font_size_down", lambda: self._change_editor_font_size(-1))
         self._sync_menu_action_shortcuts()
         sc.apply()
 
@@ -499,20 +494,23 @@ class MainWindow(QMainWindow):
             self._tabs.setCurrentIndex((self._tabs.currentIndex() - 1 + n) % n)
 
     def _mono(self) -> QFont:
-        f = QFont("Consolas", 10)
-        f.setStyleHint(QFont.StyleHint.Monospace)
-        return f
+        return mono_font(self._editor_font_size)
 
     def _build_central(self) -> None:
         mono = self._mono()
         self._decompiler = QPlainTextEdit()
         self._decompiler.setReadOnly(True)
         self._decompiler.setFont(mono)
-        self._decompiler.setPlaceholderText("Decompiled pseudocode appears here.")
+        self._decompiler.setPlaceholderText("Open a binary (Ctrl+O, or drop it here), then pick a function.")
+        self._decompiler.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
         self._disasm = QPlainTextEdit()
         self._disasm.setReadOnly(True)
         self._disasm.setFont(mono)
-        self._disasm.setPlaceholderText("Disassembly listing.")
+        self._disasm.setPlaceholderText("Open a binary (Ctrl+O, or drop it here), then pick a function.")
+        self._disasm.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        # Read-only views: a dropped file should reach the window (which opens it), not these.
+        self._decompiler.setAcceptDrops(False)
+        self._disasm.setAcceptDrops(False)
 
         self._hex_panel = HexViewPanel(self._ctrl, mono)
 
@@ -585,7 +583,7 @@ class MainWindow(QMainWindow):
         tabs.addTab(self._imports_table, "Imports")
         tabs.addTab(self._exports_table, "Exports")
         tabs.addTab(self._symbols_table, "Symbols")
-        tabs.addTab(self._xrefs_table, "Xrefs (to addr)")
+        tabs.addTab(self._xrefs_table, "Xrefs")
         tabs.addTab(self._cfg, "CFG")
         tabs.addTab(self._callgraph, "Call graph")
         tabs.addTab(self._patches, "Patches")
@@ -602,49 +600,59 @@ class MainWindow(QMainWindow):
         # File dock
         file_w = QWidget()
         fl = QVBoxLayout(file_w)
+        fl.setContentsMargins(8, 8, 8, 8)
+        fl.setSpacing(6)
         self._path_edit = QLineEdit()
-        self._path_edit.setPlaceholderText("Path to binary...")
+        self._path_edit.setPlaceholderText("Path to a binary")
+        self._path_edit.setClearButtonEnabled(True)
+        self._path_edit.returnPressed.connect(self._open_path)
         row = QHBoxLayout()
         btn_open = QPushButton("Browse...")
         btn_open.setIcon(qta.icon("fa6s.folder-open", color="#7aa2f7"))
         btn_open.clicked.connect(self._browse_open)
         btn_load = QPushButton("Open")
         btn_load.setIcon(qta.icon("fa6s.file-import", color="#7aa2f7"))
+        btn_load.setToolTip("Import the file in the path box into Ghidra.")
         btn_load.clicked.connect(self._open_path)
-        btn_analyze = QPushButton("Analyze")
-        btn_analyze.setIcon(qta.icon("fa6s.magnifying-glass", color="#9ece6a"))
-        btn_analyze.setToolTip("Run auto-analysis on the loaded binary")
-        btn_analyze.clicked.connect(self._on_run_auto_analysis)
+        self._btn_analyze = QPushButton("Analyze")
+        self._btn_analyze.setIcon(qta.icon("fa6s.magnifying-glass", color="#9ece6a"))
+        self._btn_analyze.setToolTip(
+            "Run Ghidra's auto-analysis: finds functions, strings, references and types. "
+            "Large binaries can take minutes; the status bar shows progress."
+        )
+        self._btn_analyze.setEnabled(False)
+        self._btn_analyze.clicked.connect(self._on_run_auto_analysis)
         row.addWidget(btn_open)
         row.addWidget(btn_load)
-        row.addWidget(btn_analyze)
-        fl.addWidget(QLabel("Project / binary"))
+        row.addWidget(self._btn_analyze)
         fl.addWidget(self._path_edit)
         fl.addLayout(row)
-        fl.addWidget(QLabel("Batch analysis"))
-        self._batch_list = QListWidget()
-        self._batch_list.setMaximumHeight(100)
-        self._batch_list.setToolTip(
-            "Queued binaries. Bold row: next for Open next. Double-click a row to open that file in Ghidra."
-        )
-        self._batch_list.itemDoubleClicked.connect(self._on_batch_item_double_clicked)
+        fl.addSpacing(10)
+        batch_head = QLabel("Batch queue")
+        batch_head.setProperty("role", "section")
+        fl.addWidget(batch_head)
         batch_row = QHBoxLayout()
-        btn_batch = QPushButton("Batch…")
+        btn_batch = QPushButton("Add files...")
         btn_batch.setIcon(qta.icon("fa6s.layer-group", color="#bb9af7"))
-        btn_batch.setToolTip("Select multiple binaries to queue (Ghidra loads one at a time).")
+        btn_batch.setToolTip("Queue several binaries to work through one at a time.")
         btn_batch.clicked.connect(self._browse_batch_analysis)
-        btn_batch_next = QPushButton("Open next")
-        btn_batch_next.setIcon(qta.icon("fa6s.forward-step", color="#7aa2f7"))
-        btn_batch_next.setToolTip("Import the next queued file (advances the queue on success).")
-        btn_batch_next.clicked.connect(self._ctrl.open_analysis_batch_next)
-        btn_batch_clear = QPushButton("Clear batch")
-        btn_batch_clear.setIcon(qta.icon("fa6s.trash", color="#f7768e"))
-        btn_batch_clear.clicked.connect(self._clear_analysis_batch)
+        self._btn_batch_next = QPushButton("Open next")
+        self._btn_batch_next.setIcon(qta.icon("fa6s.forward-step", color="#7aa2f7"))
+        self._btn_batch_next.setToolTip("Open the next file in the queue (shown in bold).")
+        self._btn_batch_next.clicked.connect(self._ctrl.open_analysis_batch_next)
+        self._btn_batch_clear = QPushButton("Clear")
+        self._btn_batch_clear.setIcon(qta.icon("fa6s.trash", color="#f7768e"))
+        self._btn_batch_clear.setToolTip("Empty the queue. The files themselves are not touched.")
+        self._btn_batch_clear.clicked.connect(self._clear_analysis_batch)
         batch_row.addWidget(btn_batch)
-        batch_row.addWidget(btn_batch_next)
-        batch_row.addWidget(btn_batch_clear)
+        batch_row.addWidget(self._btn_batch_next)
+        batch_row.addWidget(self._btn_batch_clear)
         fl.addLayout(batch_row)
-        fl.addWidget(self._batch_list)
+        self._batch_list = QListWidget()
+        self._batch_list.setToolTip("Double-click a file to open it.")
+        self._batch_list.itemDoubleClicked.connect(self._on_batch_item_double_clicked)
+        fl.addWidget(self._batch_list, stretch=1)
+        self._sync_batch_buttons(count=0, next_index=0)
         self._dock_file = QDockWidget("File", self)
         self._dock_file.setObjectName("dock_file")
         self._dock_file.setWidget(file_w)
@@ -654,7 +662,8 @@ class MainWindow(QMainWindow):
         fw = QWidget()
         fvl = QVBoxLayout(fw)
         self._fn_search = QLineEdit()
-        self._fn_search.setPlaceholderText("Search functions...")
+        self._fn_search.setPlaceholderText("Filter by name")
+        self._fn_search.setClearButtonEnabled(True)
         self._fn_search.textChanged.connect(self._ctrl.filter_functions)
         self._fn_list = QListWidget()
         self._fn_list.itemDoubleClicked.connect(self._on_fn_activated)
@@ -691,35 +700,38 @@ class MainWindow(QMainWindow):
         self._btn_back = QPushButton()
         self._btn_back.setIcon(qta.icon("fa6s.arrow-left", color="#565f89"))
         self._btn_back.setIconSize(QSize(14, 14))
-        self._btn_back.setToolTip("Navigate back (Alt+Left)")
+        self._btn_back.setToolTip("Back (Alt+Left)")
         self._btn_back.setFixedWidth(28)
         self._btn_back.setEnabled(False)
         self._btn_back.clicked.connect(self._nav_back)
         self._btn_fwd = QPushButton()
         self._btn_fwd.setIcon(qta.icon("fa6s.arrow-right", color="#565f89"))
         self._btn_fwd.setIconSize(QSize(14, 14))
-        self._btn_fwd.setToolTip("Navigate forward (Alt+Right)")
+        self._btn_fwd.setToolTip("Forward (Alt+Right)")
         self._btn_fwd.setFixedWidth(28)
         self._btn_fwd.setEnabled(False)
         self._btn_fwd.clicked.connect(self._nav_forward)
         self._addr_edit = QLineEdit()
         self._addr_edit.setPlaceholderText("Address")
+        self._addr_edit.setToolTip("The current address. Type one and press Enter to go there.")
         self._addr_edit.setMinimumWidth(0)
+        self._addr_edit.returnPressed.connect(self._go_to_addr_edit)
         self._rename_edit = QLineEdit()
-        self._rename_edit.setPlaceholderText("New function name")
+        self._rename_edit.setPlaceholderText("New name for the function at this address")
         self._rename_edit.setMinimumWidth(0)
+        self._rename_edit.returnPressed.connect(self._do_rename)
         btn_re = QPushButton("Rename function")
         btn_re.setIcon(qta.icon("fa6s.pen", color="#e0af68"))
         btn_re.clicked.connect(self._do_rename)
         self._comment_edit = QLineEdit()
-        self._comment_edit.setPlaceholderText("EOL comment text")
+        self._comment_edit.setPlaceholderText("End-of-line comment (empty clears it)")
         self._comment_edit.setMinimumWidth(0)
+        self._comment_edit.returnPressed.connect(self._do_comment)
         btn_co = QPushButton("Set comment")
         btn_co.setIcon(qta.icon("fa6s.comment", color="#73daca"))
         btn_co.clicked.connect(self._do_comment)
         tl.addWidget(self._btn_back)
         tl.addWidget(self._btn_fwd)
-        tl.addWidget(QLabel("Addr"))
         tl.addWidget(self._addr_edit)
         tl.addWidget(self._rename_edit)
         tl.addWidget(btn_re)
@@ -742,27 +754,24 @@ class MainWindow(QMainWindow):
         # ── Header row ─────────────────────────────────────────────────────────
         row_head = QHBoxLayout()
         row_head.setSpacing(6)
-        head_lbl = QLabel("Agent")
-        head_lbl.setObjectName("agent_head_label")
-        row_head.addWidget(head_lbl)
         self._agent_provider_chip = QLabel("")
         self._agent_provider_chip.setObjectName("agent_provider_chip")
-        self._agent_provider_chip.setToolTip("Active agent backend. Change it in File -> Settings.")
+        self._agent_provider_chip.setToolTip("The agent backend and model. Change them in File > Settings.")
         row_head.addWidget(self._agent_provider_chip)
         self._chat_title_label = QLabel("")
         self._chat_title_label.setObjectName("agent_chat_title")
+        self._chat_title_label.setTextFormat(Qt.TextFormat.PlainText)
         self._chat_title_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         row_head.addWidget(self._chat_title_label, stretch=1)
         self._btn_new_chat = QPushButton("New chat")
         self._btn_new_chat.setIcon(qta.icon("fa6s.plus", color="#bb9af7"))
-        self._btn_new_chat.setToolTip("Save this session to disk and start a fresh conversation.")
+        self._btn_new_chat.setToolTip("Start a new conversation. This one is kept under saved chats.")
         self._btn_new_chat.setAutoDefault(False)
         self._btn_new_chat.clicked.connect(self._new_agent_chat)
         row_head.addWidget(self._btn_new_chat)
-        row_head.addWidget(QLabel("Saved:"))
         self._chat_combo = QComboBox()
         self._chat_combo.setMinimumWidth(160)
-        self._chat_combo.setToolTip("Open a previously saved agent conversation.")
+        self._chat_combo.setToolTip("Saved chats. Pick one to reopen it.")
         self._chat_combo.currentIndexChanged.connect(self._on_saved_chat_selected)
         row_head.addWidget(self._chat_combo, stretch=1)
         al.addLayout(row_head)
@@ -774,7 +783,6 @@ class MainWindow(QMainWindow):
         self._agent_feed.setOpenLinks(False)
         self._agent_feed.setOpenExternalLinks(False)
         self._agent_feed.anchorClicked.connect(self._on_agent_feed_anchor)
-        self._agent_feed.setPlaceholderText("Agent activity (tools, results) streams here when enabled.")
         # Wrap everything, including long unbroken tokens (hex, JSON, addresses) and <pre> blocks,
         # so the feed never scrolls off to the right - "lines go into infinity" was Qt not wrapping
         # pre-formatted content or wordless strings.
@@ -787,7 +795,7 @@ class MainWindow(QMainWindow):
         self._stream_render_timer.setInterval(60)
         self._stream_render_timer.timeout.connect(lambda: self._render_agent_feed(preserve_scroll=False))
         # A welcome card sits in front of the empty feed and steps aside on the first message.
-        self._agent_welcome = AgentWelcome(self._run_prompt_from_chip)
+        self._agent_welcome = AgentWelcome(self._run_prompt_from_chip, self._open_settings)
         self._agent_feed_stack = QStackedWidget()
         self._agent_feed_stack.addWidget(self._agent_welcome)
         self._agent_feed_stack.addWidget(self._agent_feed)
@@ -813,6 +821,7 @@ class MainWindow(QMainWindow):
 
         # ── Quick actions: one-tap starters that fill the prompt ───────────────
         self._agent_quick_actions = AgentQuickActions(self._fill_prompt_from_chip)
+        self._agent_quick_actions.setVisible(False)  # shown once the chat has started
         al.addWidget(self._agent_quick_actions)
 
         # ── Input bar: [ [⊕  prompt text area  ] ] [Send/Stop] ────────────────
@@ -830,7 +839,7 @@ class MainWindow(QMainWindow):
 
         self._btn_attach = QPushButton()
         self._btn_attach.setObjectName("btn_attach")
-        self._btn_attach.setToolTip("Attach image or document")
+        self._btn_attach.setToolTip("Attach an image, PDF or text file")
         self._btn_attach.setIcon(qta.icon("fa6s.circle-plus", color="#565f89"))
         self._btn_attach.setIconSize(QSize(20, 20))
         self._btn_attach.setFixedSize(28, 28)
@@ -842,7 +851,6 @@ class MainWindow(QMainWindow):
 
         self._agent_prompt = QTextEdit()
         self._agent_prompt.setObjectName("agent_prompt")
-        self._agent_prompt.setPlaceholderText("Ask the agent… /summarize to compress history.")
         self._agent_prompt.setFixedHeight(34)
         self._agent_prompt.setFrameShape(QFrame.Shape.NoFrame)
         self._agent_prompt.document().contentsChanged.connect(self._adjust_prompt_height)
@@ -1128,76 +1136,79 @@ class MainWindow(QMainWindow):
         ready = not cred_err
         self._dock_agent.setEnabled(True)
         self._agent_prompt.setEnabled(ready)
-        self._btn_send_stop.setEnabled(ready)
-        self._btn_attach.setEnabled(ready)
+        self._btn_send_stop.setEnabled(ready or self._agent_generating)
+        self._btn_attach.setEnabled(ready and not self._ctrl.uses_claude_code())
+        self._agent_quick_actions.setEnabled(ready)
+        # The welcome card covers the empty feed, so it is where the reason has to show.
+        self._agent_welcome.set_unavailable(cred_err or None)
         if not ready:
-            self._agent_feed.setPlaceholderText(
-                f"Agent not ready: {cred_err} All other panels work without it."
-            )
+            self._agent_prompt.setPlaceholderText("Set up the agent in File > Settings.")
+        elif self._ctrl.uses_claude_code():
+            self._agent_prompt.setPlaceholderText("Ask about this binary")
         else:
-            self._agent_feed.setPlaceholderText("Ask the agent about the binary you have open.")
+            self._agent_prompt.setPlaceholderText("Ask about this binary  (/summarize shrinks a long chat)")
 
     def _build_menu(self) -> None:
+        def action(text: str, slot, tip: str = "") -> QAction:
+            a = QAction(text, self)
+            a.triggered.connect(slot)
+            if tip:
+                a.setToolTip(tip)
+            return a
+
         m_file = self.menuBar().addMenu("&File")
-        self._act_open = QAction("Open binary...", self)
-        self._act_open.triggered.connect(self._browse_open)
-        m_file.addAction(self._act_open)
-        self._act_batch = QAction("Batch analysis…", self)
-        self._act_batch.setToolTip("Select multiple binaries to queue for sequential analysis in Ghidra.")
-        self._act_batch.triggered.connect(self._browse_batch_analysis)
-        m_file.addAction(self._act_batch)
-        self._act_save_re = QAction("Save RE session…", self)
-        self._act_save_re.setToolTip(
-            "Export the current Ghidra project (names, comments, analysis) to a .rvre.zip file. "
-            "Work-dock Markdown notes are not included."
+        m_file.setToolTipsVisible(True)
+        self._act_open = action("Open binary...", self._browse_open)
+        self._act_batch = action(
+            "Add to batch queue...", self._browse_batch_analysis,
+            "Queue several binaries to work through one at a time.",
+        )
+        self._act_analyze = action("Analyze", self._on_run_auto_analysis, "Run Ghidra's auto-analysis.")
+        self._act_analyze.setEnabled(False)
+        self._act_cancel_analysis = action("Cancel analysis", self._cancel_analysis)
+        self._act_cancel_analysis.setEnabled(False)
+        self._act_save_re = action(
+            "Save session...", self._save_re_session,
+            "Save the Ghidra database (names, comments, types, analysis) to a .rvre.zip. "
+            "Work notes are kept separately and are not included.",
         )
         self._act_save_re.setEnabled(False)
-        self._act_save_re.triggered.connect(self._save_re_session)
-        m_file.addAction(self._act_save_re)
-        self._act_load_re = QAction("Load RE session…", self)
-        self._act_load_re.setToolTip("Import a .rvre.zip saved earlier on this machine or another.")
-        self._act_load_re.triggered.connect(self._load_re_session)
-        m_file.addAction(self._act_load_re)
-        m_file.addSeparator()
-        self._act_patch = QAction("Patch bytes at address...", self)
-        self._act_patch.setToolTip("Write raw bytes, or assemble one instruction, at an address.")
-        self._act_patch.triggered.connect(self._open_patch_dialog)
-        m_file.addAction(self._act_patch)
-        self._act_export_patched = QAction("Export patched binary...", self)
-        self._act_export_patched.setToolTip(
-            "Write the imported file back out with every patch applied."
+        self._act_load_re = action("Open session...", self._load_re_session, "Open a .rvre.zip saved earlier.")
+        self._act_patch = action(
+            "Patch bytes...", self._open_patch_dialog,
+            "Write raw bytes, or assemble one instruction, at an address.",
         )
-        self._act_export_patched.triggered.connect(self._export_patched_binary)
-        m_file.addAction(self._act_export_patched)
-        m_file.addSeparator()
-        self._act_settings = QAction("Settings...", self)
-        self._act_settings.triggered.connect(self._open_settings)
-        m_file.addAction(self._act_settings)
-        self._act_quit = QAction("Quit", self)
-        self._act_quit.triggered.connect(self.close)
-        m_file.addAction(self._act_quit)
+        self._act_export_patched = action(
+            "Export patched binary...", self._export_patched_binary,
+            "Write the original file back out with every patch applied.",
+        )
+        self._act_settings = action("Settings...", self._open_settings)
+        self._act_quit = action("Quit", self.close)
+        for a in (self._act_open, self._act_batch, None, self._act_analyze, self._act_cancel_analysis, None,
+                  self._act_load_re, self._act_save_re, None, self._act_patch, self._act_export_patched, None,
+                  self._act_settings, self._act_quit):
+            if a is None:
+                m_file.addSeparator()
+            else:
+                m_file.addAction(a)
+
+        m_go = self.menuBar().addMenu("&Go")
+        self._act_jump = action("Go to address...", self._jump_to_address)
+        self._act_back = action("Back", self._nav_back)
+        self._act_forward = action("Forward", self._nav_forward)
+        self._act_search = action("Search everywhere", self._focus_search)
+        for a in (self._act_jump, self._act_back, self._act_forward, None, self._act_search):
+            if a is None:
+                m_go.addSeparator()
+            else:
+                m_go.addAction(a)
 
         m_view = self.menuBar().addMenu("&View")
-
-        m_panels = m_view.addMenu("Side panels")
+        m_panels = m_view.addMenu("Panels")
         for dock in self._main_docks():
             m_panels.addAction(dock.toggleViewAction())
-
-        act_restore = QAction("Restore all panels", self)
-        act_restore.setToolTip("Show every dock window again (after closing the dock close button).")
-        act_restore.triggered.connect(self._restore_all_panels)
-        m_view.addAction(act_restore)
-        self._act_show_tutorial = QAction("Show tutorial…", self)
-        self._act_show_tutorial.setToolTip("Replay the interactive RE overview tour.")
-        self._act_show_tutorial.triggered.connect(self._on_show_tutorial)
-        m_view.addAction(self._act_show_tutorial)
-
-        act_find = QAction("Search everywhere", self)
-        act_find.setShortcut("Ctrl+Shift+F")
-        act_find.setToolTip("Open the Search tab and put the cursor in the query box.")
-        act_find.triggered.connect(self._focus_search)
-        m_view.addAction(act_find)
-
+        m_panels.addSeparator()
+        m_panels.addAction(action("Show all panels", self._restore_all_panels))
         m_tabs = m_view.addMenu("Analysis tabs")
         tab_targets: list[tuple[str, QWidget]] = [
             ("Decompiler", self._decompiler),
@@ -1207,7 +1218,7 @@ class MainWindow(QMainWindow):
             ("Imports", self._imports_table),
             ("Exports", self._exports_table),
             ("Symbols", self._symbols_table),
-            ("Xrefs (to addr)", self._xrefs_table),
+            ("Xrefs", self._xrefs_table),
             ("CFG", self._cfg),
             ("Call graph", self._callgraph),
             ("Patches", self._patches),
@@ -1215,17 +1226,32 @@ class MainWindow(QMainWindow):
             ("Diff", self._diff),
         ]
         for title, w in tab_targets:
-            act = QAction(title, self)
-            act.triggered.connect(lambda _c=False, wid=w: self._tabs.setCurrentWidget(wid))
-            m_tabs.addAction(act)
+            m_tabs.addAction(action(title, lambda _c=False, wid=w: self._tabs.setCurrentWidget(wid)))
+        m_view.addSeparator()
+        self._act_font_up = action("Larger code text", lambda: self._change_editor_font_size(1))
+        self._act_font_down = action("Smaller code text", lambda: self._change_editor_font_size(-1))
+        m_view.addAction(self._act_font_up)
+        m_view.addAction(self._act_font_down)
 
         m_help = self.menuBar().addMenu("&Help")
-        act_tutorial = QAction("Interactive tutorial (RE overview)", self)
-        act_tutorial.triggered.connect(self._on_show_tutorial)
-        m_help.addAction(act_tutorial)
-        about = QAction("About RawView", self)
-        about.triggered.connect(self._about)
-        m_help.addAction(about)
+        m_help.addAction(action("Tour of RawView", self._on_show_tutorial))
+        m_help.addSeparator()
+        m_help.addAction(action("About RawView", self._about))
+
+    def _menu_shortcut_actions(self) -> dict[str, QAction]:
+        """Shortcuts owned by menu actions, so the menus show them. The rest are QShortcuts."""
+        return {
+            "open_binary": self._act_open,
+            "open_settings": self._act_settings,
+            "quit": self._act_quit,
+            "run_auto_analysis": self._act_analyze,
+            "jump_to_address": self._act_jump,
+            "nav_back": self._act_back,
+            "nav_forward": self._act_forward,
+            "search_everywhere": self._act_search,
+            "font_size_up": self._act_font_up,
+            "font_size_down": self._act_font_down,
+        }
 
     def _build_status_metrics_strip(self) -> None:
         host = QWidget()
@@ -1238,72 +1264,70 @@ class MainWindow(QMainWindow):
         self._analysis_bar.setFixedWidth(160)
         self._analysis_bar.setFixedHeight(16)
         self._analysis_bar.setVisible(False)
-        self._cpu_ram_label = QLabel("CPU: [-]  RAM: [-]")
+        self._analysis_cancel = QToolButton()
+        self._analysis_cancel.setIcon(qta.icon("fa6s.xmark", color="#f7768e"))
+        self._analysis_cancel.setToolTip("Stop the analysis. What it found so far is kept.")
+        self._analysis_cancel.setAutoRaise(True)
+        self._analysis_cancel.setVisible(False)
+        self._analysis_cancel.clicked.connect(self._cancel_analysis)
+        self._bridge_label = QLabel("")
+        self._bridge_label.setToolTip("State of the Ghidra engine RawView runs in the background.")
+        self._cpu_ram_label = QLabel("")
+        self._cpu_ram_label.setToolTip("Whole-machine CPU and memory use.")
         row.addWidget(self._analysis_label)
         row.addWidget(self._analysis_bar)
+        row.addWidget(self._analysis_cancel)
+        row.addWidget(self._bridge_label)
         row.addWidget(self._cpu_ram_label)
         self._status_metrics_container = host
+        self._set_bridge_state("stopped")
         try:
             import psutil
 
             self._psutil_mod = psutil
             # Non-blocking CPU% needs a prior sample; prime so the first timer tick is meaningful.
             psutil.cpu_percent(interval=None, percpu=False)
-        except ImportError:
-            self._psutil_mod = False
-        except Exception:
+        except Exception:  # noqa: BLE001 - optional; the label just stays hidden
             self._psutil_mod = None
+        self._cpu_ram_label.setVisible(self._psutil_mod is not None)
 
-    def _host_cpu_ram_text(self) -> tuple[str, str]:
+    def _set_bridge_state(self, state: str) -> None:
+        text = {
+            "starting": "Ghidra starting...",
+            "ready": "Ghidra ready",
+            "failed": "Ghidra failed to start",
+        }.get(state, "Ghidra not running")
+        self._bridge_label.setText(text)
+
+    def _host_cpu_ram_text(self) -> str:
         mod = self._psutil_mod
-        if mod is False:
-            return "-", "-"
         if mod is None:
-            try:
-                import psutil
-            except ImportError:
-                self._psutil_mod = False
-                return "-", "-"
-            except Exception:
-                return "-", "-"
-            self._psutil_mod = psutil
-            try:
-                psutil.cpu_percent(interval=None, percpu=False)
-            except Exception:
-                self._psutil_mod = False
-                return "-", "-"
-            try:
-                ram = float(psutil.virtual_memory().percent)
-            except Exception:
-                return "-", "-"
-            if not math.isfinite(ram):
-                return "-", "-"
-            ram = max(0.0, min(100.0, ram))
-            return "-", f"{ram:.0f}%"
+            return ""
         try:
             cpu = float(mod.cpu_percent(interval=None, percpu=False))
             ram = float(mod.virtual_memory().percent)
-        except Exception:
-            return "-", "-"
-        if not math.isfinite(cpu):
-            cpu = 0.0
-        if not math.isfinite(ram):
-            return f"{max(0.0, min(100.0, cpu)):.0f}%", "-"
-        cpu = max(0.0, min(100.0, cpu))
-        ram = max(0.0, min(100.0, ram))
-        return f"{cpu:.0f}%", f"{ram:.0f}%"
+        except Exception:  # noqa: BLE001 - a sampling hiccup should not break the status bar
+            return ""
+        if not (math.isfinite(cpu) and math.isfinite(ram)):
+            return ""
+        return f"CPU {max(0.0, min(100.0, cpu)):.0f}%   RAM {max(0.0, min(100.0, ram)):.0f}%"
 
     def _refresh_status_metrics(self) -> None:
-        cpu_t, ram_t = self._host_cpu_ram_text()
-        self._cpu_ram_label.setText(f"CPU: [{cpu_t}]  RAM: [{ram_t}]")
-        if not self._analysis_ui_active:
-            return
+        self._cpu_ram_label.setText(self._host_cpu_ram_text())
         path = self._ctrl.analysis_progress_file()
+        if not self._analysis_ui_active:
+            # An analysis the agent or an MCP client started shows here too. Ghidra writes this
+            # file while any analysis runs and deletes it when the run ends.
+            running = path.is_file() and self._ctrl.bridge_state().value == "ready"
+            if running != self._analysis_external:
+                self._analysis_external = running
+                self._show_analysis_widgets(running)
+            if not running:
+                return
         try:
-            raw = path.read_text(encoding="utf-8")
-            data = json.loads(raw)
+            data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError, TypeError):
-            self._analysis_label.setText("Analyzing…")
+            self._analysis_label.setText("Analyzing...")
             self._analysis_bar.setRange(0, 0)
             self._analysis_bar.setFormat("")
             return
@@ -1311,7 +1335,7 @@ class MainWindow(QMainWindow):
         analyzer = str(data.get("analyzer", "") or "").strip()
         if not analyzer:
             analyzer = str(data.get("message", "") or "").strip()
-        analyzer = (analyzer[:52] + "…") if len(analyzer) > 52 else (analyzer or "…")
+        analyzer = (analyzer[:52] + "...") if len(analyzer) > 52 else (analyzer or "Analyzing...")
         self._analysis_label.setText(analyzer)
         indet = bool(data.get("indeterminate"))
         pct_raw = data.get("percent")
@@ -1327,30 +1351,43 @@ class MainWindow(QMainWindow):
             self._analysis_bar.setValue(max(0, min(100, pct)))
             self._analysis_bar.setFormat("%p%")
 
+    def _show_analysis_widgets(self, on: bool) -> None:
+        self._analysis_label.setVisible(on)
+        self._analysis_bar.setVisible(on)
+        self._analysis_cancel.setVisible(on)
+        self._analysis_cancel.setEnabled(on)
+        self._act_cancel_analysis.setEnabled(on)
+        self._btn_analyze.setEnabled(self._program_loaded and not on)
+        self._act_analyze.setEnabled(self._program_loaded and not on)
+        self._analysis_bar.setRange(0, 0)  # bouncing until the first progress update
+        self._analysis_bar.setFormat("")
+        self._status_resource_timer.setInterval(200 if on else 750)
+        if on:
+            self._analysis_label.setText("Starting analysis...")
+
     def _on_ghidra_analysis_begin(self) -> None:
         self._analysis_ui_active = True
-        self._analysis_label.setVisible(True)
-        self._analysis_bar.setVisible(True)
-        self._analysis_label.setText("Starting…")
-        self._analysis_bar.setRange(0, 0)  # bouncing indeterminate until first progress update
-        self._analysis_bar.setFormat("")
-        self._status_resource_timer.setInterval(200)
+        self._analysis_external = False
         try:
             self._ctrl.analysis_progress_file().unlink(missing_ok=True)
         except OSError:
             pass
+        self._show_analysis_widgets(True)
 
     def _on_ghidra_analysis_end(self) -> None:
         self._analysis_ui_active = False
-        self._status_resource_timer.setInterval(750)
-        self._analysis_label.setVisible(False)
-        self._analysis_bar.setVisible(False)
-        self._analysis_bar.setRange(0, 0)
-        self._analysis_bar.setFormat("")
+        self._show_analysis_widgets(False)
+
+    def _cancel_analysis(self) -> None:
+        self._analysis_cancel.setEnabled(False)
+        self._act_cancel_analysis.setEnabled(False)
+        self._analysis_label.setText("Cancelling...")
+        self._ctrl.cancel_analysis()
 
     def _connect_controller(self) -> None:
         c = self._ctrl
         c.status_message.connect(self.statusBar().showMessage)
+        c.bridge_state_changed.connect(self._set_bridge_state)
         c.ghidra_analysis_begin.connect(self._on_ghidra_analysis_begin)
         c.ghidra_analysis_end.connect(self._on_ghidra_analysis_end)
         c.functions_updated.connect(self._populate_functions)
@@ -1393,6 +1430,7 @@ class MainWindow(QMainWindow):
         self._diff.navigate_requested.connect(self._ctrl.navigate_to_address)
         self._diff.compare_requested.connect(self._choose_comparison_binary)
         self._diff.close_comparison_requested.connect(self._close_comparison)
+        self._diff.cancel_requested.connect(self._ctrl.cancel_analysis)
 
     @property
     def controller(self) -> RawViewQtController:
@@ -1404,7 +1442,6 @@ class MainWindow(QMainWindow):
         for dock in self._main_docks():
             dock.setVisible(True)
         self._dock_file.raise_()
-        self.statusBar().showMessage("All side panels restored.", 4000)
 
     def _on_central_tab_changed(self, index: int) -> None:
         w = self._tabs.widget(index)
@@ -1420,18 +1457,48 @@ class MainWindow(QMainWindow):
     def _on_program(self, name: str) -> None:
         self._program_loaded = bool(name)
         self._act_save_re.setEnabled(bool(name))
+        busy = self._analysis_ui_active or self._analysis_external
+        self._btn_analyze.setEnabled(bool(name) and not busy)
+        self._act_analyze.setEnabled(bool(name) and not busy)
         base = "RawView RE" if self._no_agent else "RawView"
-        if name:
-            self.setWindowTitle(f"{base} - {name}")
-        else:
-            self.setWindowTitle(base)
+        self.setWindowTitle(f"{name} - {base}" if name else base)
+        hint = (
+            "Pick a function in the Functions list, or go to an address (Ctrl+G)."
+            if name
+            else "Open a binary (Ctrl+O, or drop it here), then pick a function."
+        )
+        self._decompiler.setPlaceholderText(hint)
+        self._disasm.setPlaceholderText(hint)
         self._discord.set_program(name or None)
 
     def _append_log(self, line: str) -> None:
         self.statusBar().showMessage(line, 8000)
 
     def _toast_error(self, msg: str) -> None:
-        QMessageBox.warning(self, "RawView", msg)
+        """
+        Report a failed Ghidra task.
+
+        Several workers usually fail together (a dead bridge breaks every view refresh at once),
+        and one modal dialog per worker buried the window under a stack of identical boxes. One
+        dialog is shown at a time, a repeat of the last message within a few seconds is not shown
+        again, and everything lands in the status bar either way.
+        """
+        text = (msg or "").strip() or "Ghidra reported an error without a message."
+        first_line = text.splitlines()[0]
+        self.statusBar().showMessage(first_line[:300], 12_000)
+        now = time.monotonic()
+        last_text, last_at = self._last_error
+        if text == last_text and now - last_at < 8.0:
+            return
+        if self._error_box is not None and self._error_box.isVisible():
+            return
+        self._last_error = (text, now)
+        box = QMessageBox(QMessageBox.Icon.Warning, "RawView", text, QMessageBox.StandardButton.Ok, self)
+        box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        box.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        box.finished.connect(lambda _r: setattr(self, "_error_box", None))
+        self._error_box = box
+        box.open()
 
     def _open_settings(self) -> None:
         from rawview.qt_ui.settings_dialog import open_settings_dialog
@@ -1462,49 +1529,29 @@ class MainWindow(QMainWindow):
         self._spotlight_overlay = None
 
     def _about(self) -> None:
-        mb = QMessageBox(self)
-        mb.setWindowTitle("About RawView")
-        mb.setIcon(QMessageBox.Icon.Information)
-        mb.setTextFormat(Qt.TextFormat.RichText)
-        agent_para = (
-            "<p><b>Optional agent:</b> with an Anthropic API key in <b>File → Settings</b>, an <b>Agent</b> dock can "
-            "call the same Ghidra bridge (decompile, rename, navigate, and more). Nothing else requires the network "
-            "or cloud services.</p>"
-            if not self._no_agent
-            else "<p><b>AI help:</b> this build omits the in-app agent. Use <b>Cursor</b> (or another assistant) "
-            "beside RawView for conversational help while you work in Ghidra panes.</p>"
-        )
-        mb.setText(
-            "<p style='margin-top:0'><b>RawView</b> is a desktop UI for manual reverse engineering. "
-            "It connects to <b>Ghidra</b> running headlessly in the background so you can open binaries, run analysis, "
-            "and work in familiar panes: decompiler, disassembly, strings, imports/exports, xrefs, and a basic CFG "
-            "view - all from one window with docked tools and saved layout.</p>"
-            + agent_para
-            + "<p><b>Notes &amp; data:</b> Markdown work notes, UI state, downloads, and <code>rawview.env</code> live "
-            "under your user data folder (see Settings for paths). "
-            "<b>RE sessions</b> (<code>.rvre.zip</code>) save Ghidra’s database only - not Work tabs; crash recovery "
-            "autosaves every few minutes under <code>re_recovery</code>.</p>"
-        )
-        mb.setInformativeText(
-            "Licensed under the GNU General Public License v3.0 - see the LICENSE file next to the program."
-        )
-        mb.exec()
+        from rawview.qt_ui.about_dialog import AboutDialog
+
+        AboutDialog(self, self._ctrl.settings, no_agent=self._no_agent).exec()
 
     def _browse_open(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "Open binary", "", "All files (*)")
+        start = str(Path(self._path_edit.text().strip()).parent) if self._path_edit.text().strip() else ""
+        path, _ = QFileDialog.getOpenFileName(self, "Open binary", start, "All files (*)")
         if path:
             self._path_edit.setText(path)
             self._ctrl.open_binary(path)
 
     def _browse_batch_analysis(self) -> None:
-        paths, _ = QFileDialog.getOpenFileNames(self, "Batch analysis - select binaries", "", "All files (*)")
+        paths, _ = QFileDialog.getOpenFileNames(self, "Add binaries to the batch queue", "", "All files (*)")
         if not paths:
             return
         self._ctrl.set_analysis_batch(list(paths))
-        self._path_edit.setText(paths[0])
 
     def _clear_analysis_batch(self) -> None:
         self._ctrl.clear_analysis_batch()
+
+    def _sync_batch_buttons(self, *, count: int, next_index: int) -> None:
+        self._btn_batch_next.setEnabled(0 <= next_index < count)
+        self._btn_batch_clear.setEnabled(count > 0)
 
     def _refresh_analysis_batch_list(self, _payload: object = None) -> None:
         snap = self._ctrl.analysis_batch_snapshot()
@@ -1517,6 +1564,7 @@ class MainWindow(QMainWindow):
                 f.setBold(True)
                 it.setFont(f)
             self._batch_list.addItem(it)
+        self._sync_batch_buttons(count=len(snap["paths"]), next_index=int(snap["next_index"]))
 
     def _on_batch_item_double_clicked(self, item: QListWidgetItem) -> None:
         row = self._batch_list.row(item)
@@ -1532,31 +1580,16 @@ class MainWindow(QMainWindow):
     def _open_path(self) -> None:
         p = self._path_edit.text().strip()
         if not p:
-            QMessageBox.warning(
-                self,
-                "Cannot open",
-                "The file path cannot be empty.\n\n"
-                "Use Browse… to choose a binary, or paste the full path, then click Open again.",
-            )
+            self._browse_open()
             return
-        self._ctrl.open_binary(p)
+        if not Path(p).expanduser().is_file():
+            self._toast_error(f"No file at {p}")
+            return
+        self._ctrl.open_binary(str(Path(p).expanduser()))
 
     def _on_run_auto_analysis(self) -> None:
-        if not self._path_edit.text().strip():
-            QMessageBox.warning(
-                self,
-                "Cannot run auto-analysis",
-                "The file path cannot be empty.\n\n"
-                "Set the path to your binary and click Open to load it, then run auto-analysis.",
-            )
-            return
         if not self._program_loaded:
-            QMessageBox.warning(
-                self,
-                "Cannot run auto-analysis",
-                "No program is loaded yet.\n\n"
-                "Set the path to your binary and click Open first, then run auto-analysis.",
-            )
+            self.statusBar().showMessage("Open a binary first.", 5000)
             return
         self._ctrl.run_auto_analysis()
 
@@ -1676,13 +1709,16 @@ class MainWindow(QMainWindow):
                 self._nav_history.append(addr)
                 self._nav_pos = len(self._nav_history) - 1
         self._update_nav_buttons()
-        self._ctrl.refresh_control_flow_graph()
+        # The CFG and call graph are fetched for the tab on screen only; switching to one of them
+        # fetches it then (_on_central_tab_changed).
+        if self._tabs.currentWidget() is self._cfg:
+            self._ctrl.refresh_control_flow_graph()
         if self._tabs.currentWidget() is self._callgraph:
             self._refresh_call_graph_root()
 
     def _open_patch_dialog(self, _checked: bool = False, address: str = "") -> None:
         if not self._program_loaded:
-            self.statusBar().showMessage("Load a binary before patching.", 5000)
+            self.statusBar().showMessage("Open a binary first.", 5000)
             return
         from rawview.qt_ui.patch_dialog import open_patch_dialog
 
@@ -1716,7 +1752,7 @@ class MainWindow(QMainWindow):
 
     def _export_patched_binary(self) -> None:
         if not self._program_loaded:
-            self.statusBar().showMessage("Load a binary first.", 5000)
+            self.statusBar().showMessage("Open a binary first.", 5000)
             return
         path, _ = QFileDialog.getSaveFileName(self, "Export patched binary", "", "All files (*)")
         if path:
@@ -1736,7 +1772,7 @@ class MainWindow(QMainWindow):
 
     def _choose_comparison_binary(self) -> None:
         if not self._program_loaded:
-            self.statusBar().showMessage("Load a binary before comparing.", 5000)
+            self.statusBar().showMessage("Open a binary first.", 5000)
             return
         path, _ = QFileDialog.getOpenFileName(self, "Compare with binary", "", "All files (*)")
         if path:
@@ -1775,21 +1811,31 @@ class MainWindow(QMainWindow):
         self._btn_fwd.setEnabled(self._nav_pos < len(self._nav_history) - 1)
 
     def _jump_to_address(self) -> None:
+        if not self._program_loaded:
+            self.statusBar().showMessage("Open a binary first.", 5000)
+            return
         addr, ok = QInputDialog.getText(
             self,
-            "Jump to Address",
-            "Enter address (hex):",
+            "Go to address",
+            "Address or symbol name:",
             text=self._addr_edit.text().strip(),
         )
         if ok and addr.strip():
             self._ctrl.navigate_to_address(addr.strip())
 
+    def _go_to_addr_edit(self) -> None:
+        addr = self._addr_edit.text().strip()
+        if addr:
+            self._ctrl.navigate_to_address(addr)
+
     def _change_editor_font_size(self, delta: int) -> None:
         self._editor_font_size = max(6, min(24, self._editor_font_size + delta))
-        f = QFont("Consolas", self._editor_font_size)
-        f.setStyleHint(QFont.StyleHint.Monospace)
+        f = self._mono()
         self._decompiler.setFont(f)
         self._disasm.setFont(f)
+        self._hex_panel.set_text_font(f)
+        self._ui_settings.setValue("editor_font_size", self._editor_font_size)
+        self.statusBar().showMessage(f"Code text {self._editor_font_size} pt", 2000)
 
     def _on_send_stop_clicked(self) -> None:
         if self._agent_generating:
@@ -1890,7 +1936,7 @@ class MainWindow(QMainWindow):
                 parts.append(f"{imgs} image{'s' if imgs != 1 else ''}")
             if docs:
                 parts.append(f"{docs} document{'s' if docs != 1 else ''}")
-            self._attach_preview.setText(f"📎 {', '.join(parts)} attached - will send with next message")
+            self._attach_preview.setText(f"📎 {', '.join(parts)} attached to your next message")
             self._attach_preview.setVisible(True)
 
     def _fill_prompt_from_chip(self, text: str) -> None:
@@ -1916,6 +1962,8 @@ class MainWindow(QMainWindow):
         if stack is None:
             return
         stack.setCurrentWidget(self._agent_welcome if welcome else self._agent_feed)
+        # The welcome card has its own prompts; the quick-action row would only repeat them.
+        self._agent_quick_actions.setVisible(not welcome)
 
     def _send_agent(self) -> None:
         if self._no_agent:
@@ -1954,14 +2002,14 @@ class MainWindow(QMainWindow):
         self._ctrl.clear_agent_memory()
         self._clear_agent_feed()
         self._populate_saved_chats_combo()
-        self.statusBar().showMessage("New agent chat started. Previous session saved under agent_chats.", 5000)
+        self.statusBar().showMessage("New chat started. The previous one is in the saved chats list.", 5000)
 
     def _populate_saved_chats_combo(self) -> None:
         if self._no_agent:
             return
         self._chat_combo.blockSignals(True)
         self._chat_combo.clear()
-        self._chat_combo.addItem("Current session", "")
+        self._chat_combo.addItem("Current chat", "")
         for path, label in self._ctrl.list_agent_chat_archives():
             self._chat_combo.addItem(label, str(path))
         self._chat_combo.setCurrentIndex(0)
@@ -1986,7 +2034,7 @@ class MainWindow(QMainWindow):
         self._ctrl.clear_agent_memory()
         self._ctrl.agent_memory.load_messages(messages)
         self._replay_feed_html_chunks(feed_html)
-        self.statusBar().showMessage(f"Loaded: {path.name}", 4000)
+        self.statusBar().showMessage("Saved chat reopened.", 4000)
 
     def _on_agent_event(self, kind: str, data: object) -> None:
         ts = datetime.now().strftime("%H:%M:%S")
@@ -2004,7 +2052,8 @@ class MainWindow(QMainWindow):
             title = str(data.get("title", ""))
             if title:
                 self._chat_title = title
-                self._chat_title_label.setText(f"- {esc(title)}")
+                self._chat_title_label.setText(title)
+                self._chat_title_label.setToolTip(title)
             return
         if kind == "assistant_stream_begin":
             self._stream_active = True
@@ -2059,10 +2108,9 @@ class MainWindow(QMainWindow):
             tin = int(data.get("transcript_chars", 0) or 0)
             tout = int(data.get("summary_chars", 0) or 0)
             self._append_feed_html(
-                f'<div class="rvmeta">[{esc(ts)}] /summarize complete - replaced {esc(str(n))} API message(s); '
-                f"transcript ~{tin} chars → summary ~{tout} chars.</div>"
+                f'<div class="rvmeta">[{esc(ts)}] Summarized {esc(str(n))} messages '
+                f"({tin:,} characters) into {tout:,} characters.</div>"
             )
-            self.statusBar().showMessage("Chat history summarized for a smaller context window.", 6000)
             return
         if kind == "work_note_updated":
             p = str(data.get("path", "")).strip()
@@ -2158,7 +2206,7 @@ class MainWindow(QMainWindow):
                     collapsed = (
                         f'<div class="rvtool rvtool-fold rvweb"><span class="rvmeta">[{esc(ts)}] tool result</span> '
                         f'<b>web_search</b>{primary_line}{snip_show}'
-                        f'<a class="rvlink" href="rvexpand:?uid={uid}">Uncollapse full JSON</a></div>'
+                        f'<a class="rvlink" href="rvexpand:?uid={uid}">full result</a></div>'
                     )
                     expanded = (
                         f'<div class="rvtool rvweb"><span class="rvmeta">[{esc(ts)}] tool result</span> <b>web_search</b>'
@@ -2195,7 +2243,14 @@ class MainWindow(QMainWindow):
                     f'<div class="rverror"><span class="rverrglyph">&#9888;</span> {msg}</div>'
                 )
             elif kind == "agent_stopped":
-                self._append_feed_html('<div class="rvstopped">Stopped.</div>')
+                if data.get("reason") == "max_turns":
+                    note = (
+                        f"Stopped after {self._ctrl.settings.agent_max_turns} rounds of tool calls. "
+                        "Raise Agent max turns in Settings to let it go further, or ask it to continue."
+                    )
+                else:
+                    note = "Stopped."
+                self._append_feed_html(f'<div class="rvstopped">{esc(note)}</div>')
             # agent_done is silent: the answer already stands on its own.
             return
 
@@ -2207,18 +2262,20 @@ class MainWindow(QMainWindow):
         name = self._rename_edit.text().strip()
         if addr and name:
             self._ctrl.manual_rename_function(addr, name)
+            self._rename_edit.clear()
         elif not addr:
-            self.statusBar().showMessage("Enter an address in the Addr field to rename.", 6000)
-        elif not name:
-            self.statusBar().showMessage("Enter a new function name.", 6000)
+            self.statusBar().showMessage("Go to the function first: its address goes in the address box.", 6000)
+        else:
+            self._rename_edit.setFocus()
 
     def _do_comment(self) -> None:
         addr = self._addr_edit.text().strip()
         text = self._comment_edit.text()
         if addr:
             self._ctrl.apply_comment(addr, text)
+            self._comment_edit.clear()
         else:
-            self.statusBar().showMessage("Enter an address in the Addr field to set a comment.", 6000)
+            self.statusBar().showMessage("Go to an address first: it goes in the address box.", 6000)
 
     def _try_re_crash_recovery(self) -> None:
         from rawview.re_session import mark_re_recovery_clean, re_autosave_zip_path, read_recovery_state
@@ -2233,30 +2290,32 @@ class MainWindow(QMainWindow):
             except OSError:
                 pass
             return
-        r = QMessageBox.question(
-            self,
-            "Recover RE session?",
-            "A crash-recovery snapshot of your Ghidra database was found from a previous run.\n\n"
-            "Restore it now?\n\n"
-            "Work-dock notes use a separate recovery file and are not changed here.\n\n"
-            "Choose No to discard this snapshot.",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.Yes,
+        box = QMessageBox(self)
+        box.setWindowTitle("Restore last session?")
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setText("RawView did not shut down cleanly last time.")
+        box.setInformativeText(
+            "An autosave of the Ghidra database from that session is available, "
+            "with your renames, comments and analysis up to a few minutes before it ended."
         )
-        if r == QMessageBox.StandardButton.Yes:
+        restore = box.addButton("Restore", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("Discard", QMessageBox.ButtonRole.DestructiveRole)
+        box.setDefaultButton(restore)
+        box.exec()
+        if box.clickedButton() is restore:
             self._ctrl.load_re_session_archive(z)
         else:
             mark_re_recovery_clean()
 
     def _save_re_session(self) -> None:
         if not self._program_loaded:
-            self.statusBar().showMessage("Open a binary first, then save your RE session.", 5000)
+            self.statusBar().showMessage("Open a binary first.", 5000)
             return
         path, _ = QFileDialog.getSaveFileName(
             self,
-            "Save RE session",
+            "Save session",
             "",
-            "RawView RE session (*.rvre.zip)",
+            "RawView session (*.rvre.zip)",
         )
         if path:
             if not str(path).lower().endswith(".rvre.zip"):
@@ -2266,9 +2325,9 @@ class MainWindow(QMainWindow):
     def _load_re_session(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
             self,
-            "Load RE session",
+            "Open session",
             "",
-            "RawView RE session (*.rvre.zip);;Zip archives (*.zip)",
+            "RawView session (*.rvre.zip);;Zip archives (*.zip)",
         )
         if path:
             self._ctrl.load_re_session_archive(Path(path))
@@ -2284,6 +2343,29 @@ class MainWindow(QMainWindow):
                 self._hex_panel.set_options_from_hints(sz, bpl)
         except (TypeError, ValueError):
             pass
+
+    @staticmethod
+    def _dropped_file(event) -> str:
+        md = event.mimeData()
+        if md is None or not md.hasUrls():
+            return ""
+        files = [u.toLocalFile() for u in md.urls() if u.isLocalFile()]
+        return files[0] if len(files) == 1 and Path(files[0]).is_file() else ""
+
+    def dragEnterEvent(self, event) -> None:  # type: ignore[override]
+        if self._dropped_file(event):
+            event.acceptProposedAction()
+        else:
+            super().dragEnterEvent(event)
+
+    def dropEvent(self, event) -> None:  # type: ignore[override]
+        path = self._dropped_file(event)
+        if not path:
+            super().dropEvent(event)
+            return
+        event.acceptProposedAction()
+        self._path_edit.setText(path)
+        self._ctrl.open_binary(path)
 
     def closeEvent(self, event) -> None:  # type: ignore[override]
         self._save_ui_timer.stop()

@@ -69,7 +69,7 @@ class CallGraphPanel(QWidget):
         self._root_tokens: set[str] = set()
         self._token_seq = 0
 
-        self._heading = QLabel("Select a function to see its call graph.")
+        self._heading = QLabel("Go to a function to see what calls it and what it calls.")
         self._heading.setWordWrap(True)
 
         self._callers = self._make_tree("Callers")
@@ -107,7 +107,7 @@ class CallGraphPanel(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(3)
         lbl = QLabel(title)
-        lbl.setProperty("class", "section-title")
+        lbl.setProperty("role", "section")
         lay.addWidget(lbl)
         lay.addWidget(tree, 1)
         return w
@@ -123,7 +123,7 @@ class CallGraphPanel(QWidget):
         self._callees.clear()
         self._root_addr = addr
         if not addr:
-            self._heading.setText("Select a function to see its call graph.")
+            self._heading.setText("Go to a function to see what calls it and what it calls.")
             return
         self._heading.setText(f"Call graph around {addr}")
         for tree, direction in ((self._callers, CALLERS), (self._callees, CALLEES)):
@@ -188,7 +188,7 @@ class CallGraphPanel(QWidget):
             child.setData(0, _ROLE_ADDR, addr)
             child.setData(0, _ROLE_LOADED, False)
             child.setData(0, _ROLE_RECURSIVE, recursive)
-            child.setToolTip(0, f"{node.get('name', addr)} @ {addr}\nDouble-click to navigate")
+            child.setToolTip(0, f"{node.get('name', addr)} @ {addr}\nDouble-click to go there")
             # A cycle would expand forever; an external function has nothing behind it.
             if not recursive and not node.get("external"):
                 stub = QTreeWidgetItem(child, ["...", "", ""])

@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QDialog,
@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 from rawview.qt_ui.controller import RawViewQtController
+from rawview.qt_ui.themes import ui_colors
 
 _HEX_OK = re.compile(r"^[0-9a-fA-F\s,]*$")
 
@@ -49,13 +50,26 @@ class PatchDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self._ctrl = controller
-        self.setWindowTitle("Patch")
+        self._colors = ui_colors(controller.settings.rawview_theme)
+        self.setWindowTitle("Patch bytes")
         self.setMinimumWidth(560)
         self._result: dict[str, Any] = {}
 
+        # Reading the current bytes and test-assembling are Ghidra calls made from the GUI thread.
+        # They wait for typing to pause, so a held key does not queue a call per character (each of
+        # which can stall up to the GUI wait limit while an analysis holds Ghidra).
+        self._current_timer = QTimer(self)
+        self._current_timer.setSingleShot(True)
+        self._current_timer.setInterval(250)
+        self._current_timer.timeout.connect(self._refresh_current)
+        self._status_timer = QTimer(self)
+        self._status_timer.setSingleShot(True)
+        self._status_timer.setInterval(250)
+        self._status_timer.timeout.connect(self._refresh_status)
+
         self._address = QLineEdit(address.strip())
-        self._address.setToolTip("Address to write at. Accepts 0x-prefixed, block-qualified, or a symbol name.")
-        self._address.textChanged.connect(self._refresh_current)
+        self._address.setToolTip("Hex address (0x prefix optional), block:address, or a symbol name.")
+        self._address.textChanged.connect(lambda _t: self._current_timer.start())
 
         self._current = QLabel("")
         self._current.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -66,13 +80,13 @@ class PatchDialog(QDialog):
         self._bytes.setPlaceholderText("90 90 90 90")
         if mono_font is not None:
             self._bytes.setFont(mono_font)
-        self._bytes.textChanged.connect(self._refresh_status)
+        self._bytes.textChanged.connect(lambda _t: self._refresh_status())
 
         self._instruction = QLineEdit()
         self._instruction.setPlaceholderText("MOV EAX,0x1")
         if mono_font is not None:
             self._instruction.setFont(mono_font)
-        self._instruction.textChanged.connect(self._refresh_status)
+        self._instruction.textChanged.connect(lambda _t: self._status_timer.start())
 
         bytes_page = QWidget()
         bl = QFormLayout(bytes_page)
@@ -101,7 +115,7 @@ class PatchDialog(QDialog):
 
         form = QFormLayout()
         form.addRow("Address", self._address)
-        form.addRow("Currently", self._current)
+        form.addRow("Bytes there now", self._current)
 
         root = QVBoxLayout(self)
         root.addLayout(form)
@@ -175,7 +189,8 @@ class PatchDialog(QDialog):
         self._set_status(msg, ok=True, warn=bool(preview.get("overruns")))
 
     def _set_status(self, text: str, *, ok: bool, warn: bool = False) -> None:
-        colour = "#e0af68" if warn else ("#9ece6a" if ok else "#f7768e")
+        c = self._colors
+        colour = c.warn if warn else (c.ok if ok else c.error)
         self._status.setText(f'<span style="color:{colour}">{text}</span>')
         self._apply_btn.setEnabled(ok)
 
