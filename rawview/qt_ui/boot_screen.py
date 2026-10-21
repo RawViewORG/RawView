@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from rawview import __version__
 from rawview.qt_ui.branding import app_icon_png_path
 from rawview.qt_ui.themes import SplashPalette, splash_palette
 
@@ -86,16 +87,11 @@ class BootSplash(QWidget):
         self._title.setStyleSheet(f"color: {pal.text}; background-color: {pal.panel};")
         _opaque_label(self._title)
 
-        self._subtitle = QLabel("Reverse engineering workstation")
+        self._subtitle = QLabel("Reverse engineering workbench")
         self._subtitle.setStyleSheet(f"color: {pal.accent}; font-size: 14px; background-color: {pal.panel};")
         _opaque_label(self._subtitle)
 
-        tag_txt = (
-            "Ghidra headless · manual RE (use Cursor for AI)"
-            if no_agent
-            else "Ghidra headless · optional Claude agent"
-        )
-        tag = QLabel(tag_txt)
+        tag = QLabel(f"Version {__version__} · built on Ghidra")
         tag.setStyleSheet(f"color: {pal.muted}; font-size: 11px; background-color: {pal.panel};")
         _opaque_label(tag)
 
@@ -134,12 +130,12 @@ class BootSplash(QWidget):
         )
         self._btn_download_java = QPushButton("Download JDK")
         self._btn_download_java.setToolTip(
-            "Download Eclipse Temurin OpenJDK 21 (Adoptium) into user data folder; no administrator install."
+            "Install Eclipse Temurin 21 into RawView's data folder. No admin rights needed."
         )
         self._btn_download_java.setVisible(False)
         self._btn_download = QPushButton("Download Ghidra")
         self._btn_download.setVisible(False)
-        self._btn_settings = QPushButton("Open settings...")
+        self._btn_settings = QPushButton("Settings...")
         self._btn_settings.setVisible(False)
         self._btn_continue = QPushButton("Open RawView")
         self._btn_continue.setVisible(False)
@@ -148,8 +144,7 @@ class BootSplash(QWidget):
             f" border-radius: 12px; font-size: 13px; border: 1px solid {pal.border}; }}"
             f"QPushButton:hover {{ color: {pal.status}; background: {pal.bar_track}; border-color: {pal.muted}; }}"
         )
-        self._btn_close = QPushButton("Close RawView")
-        self._btn_close.setToolTip("Exit the application without opening the main window.")
+        self._btn_close = QPushButton("Quit")
         self._btn_close.setCursor(Qt.CursorShape.PointingHandCursor)
         self._btn_close.setStyleSheet(btn_close_style)
         for b in (self._btn_download_java, self._btn_download, self._btn_settings, self._btn_continue):
@@ -220,9 +215,11 @@ class BootSplash(QWidget):
         self._full_repaint()
 
     def set_busy(self, busy: bool) -> None:
-        self._bar.setRange(0, 0 if busy else 0)
+        self._bar.setVisible(True)
+        self._bar.setRange(0, 0 if busy else 1)
 
     def set_progress(self, value: int, maximum: int) -> None:
+        self._bar.setVisible(True)
         self._bar.setRange(0, max(maximum, 1))
         self._bar.setValue(min(value, maximum))
 
@@ -235,16 +232,23 @@ class BootSplash(QWidget):
         *,
         show_ghidra_download: bool = False,
         show_java_download: bool = False,
+        still_waiting: bool = False,
     ) -> None:
-        """Show footer actions so the user must click Open RawView (splash never auto-dismisses)."""
+        """
+        Offer the way forward when startup needs the user: a download, Settings, or opening anyway.
+
+        A normal start never gets here; the window opens on its own once Ghidra is up.
+        ``still_waiting`` keeps the busy bar running for a start that is slow rather than failed.
+        """
         show_any_dl = show_ghidra_download or show_java_download
         self._download_row.setVisible(show_any_dl)
         self._btn_download.setVisible(show_ghidra_download)
         self._btn_download_java.setVisible(show_java_download)
         self._btn_settings.setVisible(True)
         self._btn_continue.setVisible(True)
-        self._bar.setRange(0, 1)
-        self._bar.setValue(1)
+        self._bar.setVisible(still_waiting)
+        if still_waiting:
+            self._bar.setRange(0, 0)
         self._full_repaint()
 
     def show_ghidra_actions(self, *, show_download: bool) -> None:
