@@ -11,10 +11,11 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
-    QTextBrowser,
     QVBoxLayout,
     QWidget,
 )
+
+from rawview.qt_ui.themes import ui_colors
 
 
 def _safe_widget_rect(main: QWidget, widget: QWidget | None) -> QRect:
@@ -43,27 +44,19 @@ def build_re_tutorial_steps(main: QWidget, *, no_agent: bool = False) -> list[St
     """Title, HTML body, hole rect in main-window coordinates, optional pre-step hook."""
 
     def central() -> QRect:
-        w = main.centralWidget()
-        return _safe_widget_rect(main, w)
+        return _safe_widget_rect(main, main.centralWidget())
 
-    def dock_file() -> QRect:
-        return _safe_widget_rect(main, getattr(main, "_dock_file", None))
+    def dock(name: str) -> Callable[[], QRect]:
+        return lambda: _safe_widget_rect(main, getattr(main, name, None))
 
-    def dock_fn() -> QRect:
-        return _safe_widget_rect(main, getattr(main, "_dock_functions", None))
+    def raise_dock(name: str) -> Callable[[], None]:
+        def run() -> None:
+            d = getattr(main, name, None)
+            if d is not None:
+                d.show()
+                d.raise_()
 
-    def decompiler() -> QRect:
-        d = getattr(main, "_decompiler", None)
-        return _safe_widget_rect(main, d)
-
-    def dock_agent() -> QRect:
-        return _safe_widget_rect(main, getattr(main, "_dock_agent", None))
-
-    def dock_work() -> QRect:
-        return _safe_widget_rect(main, getattr(main, "_dock_work", None))
-
-    def dock_ann() -> QRect:
-        return _safe_widget_rect(main, getattr(main, "_dock_tools", None))
+        return run
 
     def show_decompiler_tab() -> None:
         tabs = getattr(main, "_tabs", None)
@@ -71,100 +64,64 @@ def build_re_tutorial_steps(main: QWidget, *, no_agent: bool = False) -> list[St
         if tabs is not None and dec is not None:
             tabs.setCurrentWidget(dec)
 
-    def raise_agent() -> None:
-        d = getattr(main, "_dock_agent", None)
-        if d is not None:
-            d.show()
-            d.raise_()
-
-    def raise_work() -> None:
-        d = getattr(main, "_dock_work", None)
-        if d is not None:
-            d.show()
-            d.raise_()
-
-    return [
+    steps: list[Step] = [
         (
-            "Welcome",
-            "<p>This short tour highlights the main areas for reverse engineering in RawView.</p>"
-            "<p>Use <b>Next</b> to continue, <b>Back</b> to review, or <b>Skip tour</b> to close.</p>",
+            "Open a binary",
+            "<p><b>Browse</b> or paste a path, then <b>Open</b>. Ghidra imports it in the background.</p>"
+            "<p><b>Analyze</b> then finds functions, strings and references. On a large binary that "
+            "takes minutes; the status bar shows how far it is and can cancel it. To work through "
+            "several files, add them to the batch queue.</p>",
+            dock("_dock_file"),
+            raise_dock("_dock_file"),
+        ),
+        (
+            "Functions",
+            "<p>Every function Ghidra knows about. Type to filter by name, double-click to go there, "
+            "right-click to copy an address or name.</p>",
+            dock("_dock_functions"),
+            raise_dock("_dock_functions"),
+        ),
+        (
+            "Code and data",
+            "<p><b>Decompiler</b>, <b>Disassembly</b> and <b>Hex</b> follow the address you are on. "
+            "<b>Strings</b>, <b>Imports</b>, <b>Exports</b> and <b>Symbols</b> cover the whole program; "
+            "double-click any row to go there.</p>"
+            "<p><b>Xrefs</b> lists what refers to the current address, and <b>CFG</b> and "
+            "<b>Call graph</b> draw the current function. Ctrl+Shift+F searches all of them at once.</p>",
             central,
-            None,
-        ),
-        (
-            "Load a program",
-            "<p>The <b>File</b> dock is where you set the path to a binary and press <b>Open</b>.</p>"
-            "<p>After load, Ghidra imports the file. Use <b>Run auto-analysis</b> when you want a full pass "
-            "on an already opened program.</p>",
-            dock_file,
-            None,
-        ),
-        (
-            "Functions list",
-            "<p>The <b>Functions</b> dock lists symbols Ghidra found. Type in the search box to filter.</p>"
-            "<p>Double-click a row to jump the listing and decompiler to that function.</p>",
-            dock_fn,
-            None,
-        ),
-        (
-            "Center views",
-            "<p>The large center area has tabs: <b>Decompiler</b> (pseudocode), <b>Disassembly</b>, "
-            "<b>Strings</b>, imports/exports, xrefs, and <b>CFG</b>.</p>"
-            "<p>That is the core of manual RE: read code, follow strings, inspect control flow.</p>",
-            decompiler,
             show_decompiler_tab,
         ),
-        (
+    ]
+    if not no_agent:
+        steps.append(
             (
-                "AI help (Cursor)",
-                "<p>This build has <b>no in-app Anthropic agent</b>. Use <b>Cursor chat</b> (or another assistant) "
-                "with this project open: you describe goals, the assistant suggests steps, and you drive Ghidra "
-                "from RawView’s docks and tabs.</p>"
-                "<p>RawView stays the single window for decompile, listing, strings, xrefs, and RE session save/load.</p>",
-                dock_work,
-                raise_work,
+                "Agent",
+                "<p>Ask about the binary in plain language. The agent reads code, follows references, "
+                "and can rename and comment as it goes, in the same Ghidra session you are looking at.</p>"
+                "<p>Pick what powers it in <b>File &gt; Settings &gt; Agent</b>: Claude with an API key, "
+                "a local model, or Claude Code with your own subscription.</p>",
+                dock("_dock_agent"),
+                raise_dock("_dock_agent"),
             )
-            if no_agent
-            else (
-                "Agent (optional)",
-                "<p>The <b>Agent</b> dock runs an Anthropic tool-using assistant. It can call Ghidra through "
-                "the same bridge as the UI: decompile, navigate, rename, search, and more.</p>"
-                "<p>You need an API key in <b>File &gt; Settings</b>. The agent shows tool calls and replies in the feed. "
-                "It is optional; everything else works offline.</p>",
-                dock_agent,
-                raise_agent,
-            )
-        ),
+        )
+    steps += [
         (
-            "Work notes",
-            "<p>The <b>Work</b> dock is for your Markdown notes: hypotheses, findings, session log.</p>"
-            "<p>Notes live in the <b>RawView user data work/ folder</b>. <b>Save notes to disk</b> writes all tabs immediately. "
-            "A separate <b>crash recovery autosave</b> snapshots open tabs every few seconds under "
-            "<b>work_recovery</b> so you can recover after a crash or power loss.</p>",
-            dock_work,
-            raise_work,
+            "Notes",
+            "<p>Markdown notes, saved as you type and kept between sessions. The agent can add its "
+            "findings here too.</p>",
+            dock("_dock_work"),
+            raise_dock("_dock_work"),
         ),
         (
             "Annotations",
-            "<p>The bottom <b>Annotations</b> dock is for quick renames and end-of-line comments at the "
-            "current address.</p>",
-            dock_ann,
-            None,
-        ),
-        (
-            "You are set",
-            "<p>Tip: use <b>View</b> in the menu bar if a dock is closed. Use <b>View &gt; Show tutorial</b> or "
-            "<b>Help &gt; Interactive tutorial</b> to replay this tour.</p>"
-            + (
-                "<p>Open <b>Cursor</b> (or your editor’s AI) beside this window when you want conversational help; "
-                "this RawView build has no built-in cloud agent.</p>"
-                if no_agent
-                else "<p>For the agent, set <b>ANTHROPIC_API_KEY</b> in Settings when you are ready.</p>"
-            ),
-            central,
+            "<p>Rename the function you are in, or comment the current address.</p>"
+            "<p>Alt+Left and Alt+Right step back and forward through where you have been, and Ctrl+G "
+            "goes to any address. <b>Help &gt; Tour of RawView</b> shows this tour again.</p>",
+            dock("_dock_tools"),
             None,
         ),
     ]
+    return steps
 
 
 class SpotlightTutorialOverlay(QWidget):
@@ -172,50 +129,57 @@ class SpotlightTutorialOverlay(QWidget):
 
     finished = Signal()
 
-    def __init__(self, main_window: QWidget, steps: list[Step]) -> None:
+    def __init__(self, main_window: QWidget, steps: list[Step], theme_id: str = "tokyo_night") -> None:
         super().__init__(main_window)
         self._main = main_window
         self._steps = steps
         self._index = 0
+        self._c = ui_colors(theme_id)
+        c = self._c
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, False)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setAutoFillBackground(False)
         self.setStyleSheet("background: transparent;")
 
         self._title = QLabel()
-        self._title.setStyleSheet("font-size: 15px; font-weight: bold; color: #c0caf5;")
-        self._body = QTextBrowser()
-        self._body.setOpenExternalLinks(False)
-        self._body.setMaximumHeight(200)
-        self._body.setStyleSheet(
-            "QTextBrowser { background: #1a1b26; color: #a9b1d6; border: 1px solid #3b4261; "
-            "border-radius: 6px; padding: 8px; }"
-        )
+        self._title.setStyleSheet(f"font-size: 14pt; font-weight: bold; color: {c.text};")
+        self._counter = QLabel()
+        self._counter.setStyleSheet(f"color: {c.muted};")
+        self._body = QLabel()
+        self._body.setWordWrap(True)
+        self._body.setTextFormat(Qt.TextFormat.RichText)
+        self._body.setStyleSheet(f"color: {c.text}; font-size: 10.5pt;")
 
         self._btn_back = QPushButton("Back")
         self._btn_back.setAutoDefault(False)
         self._btn_back.clicked.connect(self._back)
         self._btn_next = QPushButton("Next")
         self._btn_next.setAutoDefault(False)
+        self._btn_next.setDefault(True)
         self._btn_next.clicked.connect(self._next)
         self._btn_skip = QPushButton("Skip tour")
         self._btn_skip.setAutoDefault(False)
         self._btn_skip.clicked.connect(self._close)
 
+        head = QHBoxLayout()
+        head.addWidget(self._title, 1)
+        head.addWidget(self._counter)
         row = QHBoxLayout()
-        row.addWidget(self._btn_back)
-        row.addStretch(1)
         row.addWidget(self._btn_skip)
+        row.addStretch(1)
+        row.addWidget(self._btn_back)
         row.addWidget(self._btn_next)
 
         panel = QWidget(self)
         panel.setObjectName("tutorialPanel")
+        panel.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         panel.setStyleSheet(
-            "#tutorialPanel { background: rgba(26, 27, 38, 240); border: 1px solid #565f89; border-radius: 8px; }"
+            f"#tutorialPanel {{ background: {c.panel}; border: 1px solid {c.accent}; border-radius: 10px; }}"
         )
         pl = QVBoxLayout(panel)
-        pl.setContentsMargins(14, 12, 14, 12)
-        pl.addWidget(self._title)
+        pl.setContentsMargins(18, 14, 18, 14)
+        pl.setSpacing(10)
+        pl.addLayout(head)
         pl.addWidget(self._body)
         pl.addLayout(row)
         self._panel = panel
@@ -226,14 +190,48 @@ class SpotlightTutorialOverlay(QWidget):
         super().resizeEvent(event)
         self._layout_panel()
 
+    def keyPressEvent(self, event) -> None:  # type: ignore[override]
+        key = event.key()
+        if key == Qt.Key.Key_Escape:
+            self._close()
+        elif key in (Qt.Key.Key_Right, Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self._next()
+        elif key == Qt.Key.Key_Left:
+            self._back()
+        else:
+            super().keyPressEvent(event)
+
     def _layout_panel(self) -> None:
-        margin = 20
-        pw = min(520, self.width() - 2 * margin)
-        ph = self._panel.sizeHint().height()
-        ph = min(max(ph, 220), self.height() - 2 * margin)
-        x = (self.width() - pw) // 2
-        y = self.height() - ph - margin
-        self._panel.setGeometry(x, y, pw, ph)
+        """Put the caption beside the highlighted area, never on top of it."""
+        margin = 16
+        gap = 14
+        pw = min(460, self.width() - 2 * margin)
+        self._panel.setFixedWidth(pw)
+        ph = min(self._panel.heightForWidth(pw) if self._panel.hasHeightForWidth() else self._panel.sizeHint().height(),
+                 self.height() - 2 * margin)
+        ph = max(ph, self._panel.minimumSizeHint().height())
+        hole = self._hole_rect().adjusted(-6, -6, 6, 6)
+        area = self.rect().adjusted(margin, margin, -margin, -margin)
+
+        def clamp_x(x: int) -> int:
+            return max(area.left(), min(x, area.right() - pw))
+
+        def clamp_y(y: int) -> int:
+            return max(area.top(), min(y, area.bottom() - ph))
+
+        candidates = [
+            (hole.right() + gap, clamp_y(hole.center().y() - ph // 2)),  # right of it
+            (hole.left() - gap - pw, clamp_y(hole.center().y() - ph // 2)),  # left of it
+            (clamp_x(hole.center().x() - pw // 2), hole.bottom() + gap),  # below it
+            (clamp_x(hole.center().x() - pw // 2), hole.top() - gap - ph),  # above it
+        ]
+        for x, y in candidates:
+            r = QRect(x, y, pw, ph)
+            if area.contains(r) and not r.intersects(hole):
+                self._panel.setGeometry(r)
+                return
+        # The hole fills the window (the central area on a small screen): sit at the bottom.
+        self._panel.setGeometry(clamp_x((self.width() - pw) // 2), area.bottom() - ph, pw, ph)
 
     def _hole_rect(self) -> QRect:
         if not self._steps:
@@ -255,9 +253,9 @@ class SpotlightTutorialOverlay(QWidget):
 
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.fillPath(dim, QColor(15, 17, 22, 200))
+        p.fillPath(dim, QColor(10, 12, 16, 190))
 
-        pen = QPen(QColor(122, 162, 247))
+        pen = QPen(QColor(self._c.accent))
         pen.setWidth(2)
         p.setPen(pen)
         p.setBrush(Qt.BrushStyle.NoBrush)
@@ -270,10 +268,12 @@ class SpotlightTutorialOverlay(QWidget):
         if pre is not None:
             pre()
         self._title.setText(title)
-        self._body.setHtml(body)
-        self._btn_back.setEnabled(self._index > 0)
+        self._counter.setText(f"{self._index + 1} of {len(self._steps)}")
+        self._body.setText(body)
+        self._btn_back.setVisible(self._index > 0)
         is_last = self._index >= len(self._steps) - 1
-        self._btn_next.setText("Finish" if is_last else "Next")
+        self._btn_next.setText("Done" if is_last else "Next")
+        self._btn_skip.setVisible(not is_last)
         self._layout_panel()
         self.update()
         # Tabified docks (Agent + Work): raise_() updates the active tab on the next event-loop tick.
@@ -302,6 +302,7 @@ class SpotlightTutorialOverlay(QWidget):
         super().showEvent(event)
         self.setGeometry(self._main.rect())
         self.raise_()
+        self.setFocus()
         self._apply_step()
 
     def _sync_after_show(self) -> None:
@@ -317,9 +318,12 @@ def attach_spotlight_tutorial(
 ) -> SpotlightTutorialOverlay:
     """Show the RE spotlight tour. When mark_complete, first-run completion is written when the tour ends."""
     steps = build_re_tutorial_steps(main_window, no_agent=no_agent)
-    overlay = SpotlightTutorialOverlay(main_window, steps)
+    ctrl = getattr(main_window, "_ctrl", None)
+    theme_id = ctrl.settings.rawview_theme if ctrl is not None else "tokyo_night"
+    overlay = SpotlightTutorialOverlay(main_window, steps, theme_id)
     overlay.setParent(main_window)
     overlay.setGeometry(main_window.rect())
+    overlay.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
     def on_finished() -> None:
         if mark_complete:
