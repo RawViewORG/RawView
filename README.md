@@ -10,6 +10,8 @@
 
 # RawView
 
+**By the way, RawView hasn't been updated in over 2 months, i am working on something, i will get back to it before January 1st.**
+
 AI-assisted reverse engineering for **Ghidra**: a **Qt (PySide6)** desktop app that drives Ghidra headlessly over **Py4J**, with decompiler, disassembly, strings, imports/exports, xrefs, and related tools in one docked window.
 
 **Optional:** an **agent** dock uses the **Anthropic** API when you add a key under **File -> Settings**. Ghidra is not bundled; you point RawView at your install (or ZIP URL) in settings.
