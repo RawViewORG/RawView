@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 1.4.2
+
+A triage view for a first look at a sample (overview, IOCs, crypto constants), Ghidra 12.2,
+Claude Fable 5.2, and a long list of fixes to stability, the agent and the window.
 
 ### Crypto constants
 
@@ -101,6 +104,53 @@ Download JDK fetches Eclipse Temurin 25. `compile_java` picks its `javac` the sa
 - When a model declined a request, RawView took the empty answer for a stall and asked
   again, up to twice, then stopped without a word. It now stops at once and says the model
   declined, with the reason the API gave (for example `cyber`), in the agent feed.
+
+### Stability
+
+- **No more frozen window during analysis.** Auto-analysis of a large binary holds Ghidra
+  for up to an hour, and the patch dialog, hex view paging and patch revert waited for it
+  on the GUI thread. They now give up after 2.5 seconds and say what Ghidra is busy with
+  and for how long; agent and MCP tools say the same after 20 seconds.
+- **rawview-mcp stays connected.** A call that ran past the 600 second HTTP timeout
+  killed the server, so every queued call failed with "Connection closed" until you
+  reconnected. Calls now run side by side, every failure comes back as a tool error,
+  opening, analyzing and comparing get six hours, and cancelling one of those stops the
+  analysis it started.
+- The comparison binary's analysis in Diff can be cancelled.
+- A failed background task no longer opens a dialog per worker; a dead bridge used to bury
+  the window under identical boxes.
+- Clicking quickly through functions no longer leaves the decompiler on an older address.
+- The window opens by itself as soon as Ghidra is ready, instead of waiting for a click on
+  the splash, and a slow Ghidra start no longer quits the app after 25 seconds.
+
+### Opening and searching
+
+- `open_file` loads memory dumps, firmware and shellcode as raw bytes, with a language
+  and base address, instead of failing with "No load spec found".
+- `search_bytes` takes half-byte wildcards such as `83 E? 07`.
+- Drag a binary onto the window to open it.
+
+### The window
+
+- **Settings** is tabbed (General, Ghidra, Agent, Web search, MCP, Keyboard) and shows
+  the fields of the selected backend. Options a model does not take are greyed out with
+  the reason. Ctrl+Shift+F was bound twice, so neither action worked; the File dock moves
+  to Ctrl+Shift+E and Settings refuses duplicate shortcuts. Saving Settings no longer pins
+  the Ghidra download of the day into `rawview.env`.
+- **Dark themes** have no white seams on tab bars, tables and checkboxes, and code panes
+  use an installed monospace font on Linux instead of a proportional fallback.
+- **Notes**: closed tabs stay closed across restarts, a note that is not UTF-8 no longer
+  stops the dock from loading, and a clean exit is no longer mistaken for a crash.
+- **Cancel** for a running analysis (including one the agent started, whose progress now
+  shows) and for a comparison, a Go menu, and a code text size that is remembered.
+- Analyze is enabled exactly when a program is open, Export only when there are patches,
+  and the hex pane's Follow listing box works.
+- Clicking a CFG block no longer resets zoom and scroll.
+- The agent's welcome card says what is missing when the agent is not set up, and Claude
+  Code answers no longer end with "Stopped.".
+- The tour is shorter and matches the app. About shows the exact build (RawView, Ghidra,
+  Python, Qt, OS) with Copy details for bug reports.
+- The version is right everywhere: the macOS apps of 1.4.0 and 1.4.1 said 1.3.6.
 
 ## 1.4.1
 
