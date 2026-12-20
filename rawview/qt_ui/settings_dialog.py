@@ -52,7 +52,7 @@ from rawview.ghidra_bootstrap import (
     ghidra_zip_url_override,
     is_valid_ghidra_root,
 )
-from rawview.java_bootstrap import download_temurin_jdk
+from rawview.java_bootstrap import download_temurin_jdk, java_to_download
 from rawview.qt_ui.controller import RawViewQtController
 from rawview.qt_ui.shortcuts import (
     AGENT_RELATED_SHORTCUT_IDS,
@@ -172,9 +172,15 @@ class SettingsDialog(QDialog):
         self._dl_ghidra_btn.clicked.connect(self._download_ghidra)
         self._java = QLineEdit()
         self._java.setPlaceholderText("java")
-        self._java.setToolTip("Java 21 or newer. 'java' uses the one on PATH or the one bundled with Ghidra.")
+        self._java.setToolTip(
+            "The Java that runs Ghidra: 25 or newer for Ghidra 12.2, 21 or newer before it. "
+            "'java' picks the first new enough one: PATH, a JDK RawView downloaded, or Ghidra's own."
+        )
         self._dl_java_btn = QPushButton("Download JDK")
-        self._dl_java_btn.setToolTip("Download Eclipse Temurin 21 into RawView's data folder. No admin rights needed.")
+        self._dl_java_btn.setToolTip(
+            "Download the Eclipse Temurin JDK this Ghidra needs into RawView's data folder. "
+            "No admin rights needed."
+        )
         self._dl_java_btn.clicked.connect(self._download_java)
         self._dl_bar = QProgressBar()
         self._dl_bar.setVisible(False)
@@ -684,13 +690,15 @@ class SettingsDialog(QDialog):
         threading.Thread(target=work, name="rawview-ghidra-dl", daemon=True).start()
 
     def _download_java(self) -> None:
-        self._start_download("Downloading Eclipse Temurin 21...")
+        version = java_to_download()
+        self._start_download(f"Downloading Eclipse Temurin {version}...")
 
         def work() -> None:
             try:
                 java_exe = download_temurin_jdk(
                     dest_parent=user_data_dir() / "temurin_bundle",
                     progress=lambda a, b, c: self._java_dl_signals.progress.emit(a, b, c),
+                    feature_version=version,
                 )
                 self._java_dl_signals.finished.emit(True, str(java_exe))
             except Exception as e:  # noqa: BLE001 - reported in the dialog

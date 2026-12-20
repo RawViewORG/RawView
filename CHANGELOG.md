@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+### Ghidra 12.2, on Java 25
+
+The bundled and default Ghidra moves from 12.1.4 to 12.2. What it changes for hostile
+input:
+
+- **PE.** When a section's `PointerToRawData` is not aligned, Ghidra now rounds it down
+  the way Windows does, so it maps the same bytes Windows would run. Odd PE
+  files load more often, more of the LoadConfig directory is parsed, and PE and NE files
+  are no longer opened as plain MZ.
+- **ELF.** Execute permission comes from the program headers (`PT_LOAD`) even when the
+  section headers say otherwise, so code in a section marked as data is still treated as
+  code.
+- **Decompiler.** A function full of bad data now stops after a bounded number of
+  errors instead of grinding on, offcut references to globals are recovered, and the
+  `stack0xffffffffffffff30` style tokens are gone.
+- Ghidra uses read/write locks internally instead of one exclusive lock, which speeds up
+  analysis and decompiling.
+
+**Ghidra 12.2 needs Java 25.** RawView now reads the Java version a Ghidra install asks
+for (`application.java.min`) and checks every Java it can use: the one in Settings, the
+one on PATH, JDKs it downloaded, and the one inside Ghidra. It takes the first that is
+new enough, so a Java 21 RawView downloaded for an earlier Ghidra no longer breaks the
+upgrade. When none is new enough, the boot screen says which version it needs and
+Download JDK fetches Eclipse Temurin 25. `compile_java` picks its `javac` the same way.
+
 ### Claude Fable 5.2, and a clear answer when the model declines
 
 - Claude Fable 5.2 (`claude-fable-5-2`) is in the model list. It thinks on every request

@@ -33,11 +33,12 @@ def _ssl_context() -> ssl.SSLContext:
 # Security: 12.0.4 and earlier are vulnerable to multiple Ghidra CVEs fixed in 12.1+
 # (decompiler heap-UAF CVE-2026-52757, SleighBuilder UAF CVE-2026-52752, Swift demangler
 # arbitrary code execution CVE-2026-52750, Mach-O export-trie OOM CVE-2026-52753).
-# RawView requires >= 12.1 for parsed-malware analysis. Auto-resolution via
+# RawView requires >= 12.1 for parsed-malware analysis. 12.2 (the default) needs Java 25;
+# ghidra.bridge.ghidra_java_min reads that from the install. Auto-resolution via
 # resolve_latest_ghidra_public_zip_url() picks the newest GitHub PUBLIC release.
 DEFAULT_GHIDRA_ZIP_URL = (
     "https://github.com/NationalSecurityAgency/ghidra/releases/download/"
-    "Ghidra_12.1.4_build/ghidra_12.1.4_PUBLIC_20260921.zip"
+    "Ghidra_12.2_build/ghidra_12.2_PUBLIC_20261016.zip"
 )
 _OFFICIAL_RELEASES = "https://github.com/NationalSecurityAgency/ghidra/releases/download/"
 

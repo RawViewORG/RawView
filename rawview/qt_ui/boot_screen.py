@@ -130,7 +130,8 @@ class BootSplash(QWidget):
         )
         self._btn_download_java = QPushButton("Download JDK")
         self._btn_download_java.setToolTip(
-            "Install Eclipse Temurin 21 into RawView's data folder. No admin rights needed."
+            "Install the Eclipse Temurin JDK this Ghidra needs into RawView's data folder. "
+            "No admin rights needed."
         )
         self._btn_download_java.setVisible(False)
         self._btn_download = QPushButton("Download Ghidra")

@@ -19,8 +19,9 @@ logger = logging.getLogger(__name__)
 
 ProgressCb = Callable[[int, int, str], None]
 
-# Matches typical Ghidra 12.x requirements (LTS).
-DEFAULT_TEMURIN_FEATURE_VERSION = 21
+# The Java LTS that Ghidra 12.2 requires (it was 21 up to 12.1). Callers that know the
+# Ghidra install ask for max(this, ghidra_java_min(...)) instead.
+DEFAULT_TEMURIN_FEATURE_VERSION = 25
 
 _ADOPTIUM_BASE = "https://api.adoptium.net/v3/binary/latest"
 
@@ -84,6 +85,18 @@ def _extract_archive(archive: Path, dest: Path) -> None:
             tf.extractall(dest, filter=tarfile.data_filter)
         else:
             tf.extractall(dest)
+
+
+def java_to_download() -> int:
+    """The Temurin feature version to fetch for the Ghidra in the current settings."""
+    from rawview.config import load_settings
+    from rawview.ghidra.bridge import ghidra_java_min
+
+    try:
+        gdir = load_settings().ghidra_install_dir
+    except Exception:  # noqa: BLE001 - a broken settings file must not block the download
+        gdir = None
+    return max(DEFAULT_TEMURIN_FEATURE_VERSION, ghidra_java_min(gdir))
 
 
 def download_temurin_jdk(

@@ -11,7 +11,8 @@ from PySide6.QtWidgets import QApplication
 
 from rawview.config import load_settings, save_user_settings_file, user_data_dir
 from rawview.ghidra_bootstrap import download_and_extract_ghidra, ghidra_zip_url
-from rawview.java_bootstrap import download_temurin_jdk
+from rawview.ghidra.bridge import ghidra_java_min
+from rawview.java_bootstrap import download_temurin_jdk, java_to_download
 from rawview.qt_ui.boot_screen import BootSplash
 from rawview.qt_ui.branding import apply_window_icon_to_app
 from rawview.qt_ui.main_window import MainWindow
@@ -135,9 +136,11 @@ def run_qt_app(*, no_agent: bool = False) -> int:
             splash.show_boot_actions(show_ghidra_download=True)
             return
         if msg == "NO_JAVA":
+            need = ghidra_java_min(load_settings().ghidra_install_dir)
             splash.set_status(
-                "Ghidra needs Java 21 or newer, and none was found. Download JDK installs "
-                "Eclipse Temurin 21 for RawView only, or set the path in Settings."
+                f"This Ghidra needs Java {need} or newer, and RawView found none that new. "
+                f"Download JDK installs Eclipse Temurin {java_to_download()} for RawView only, "
+                "or set the path in Settings."
             )
             splash.show_boot_actions(show_java_download=True)
             return
@@ -225,7 +228,11 @@ def run_qt_app(*, no_agent: bool = False) -> int:
     def on_download_java() -> None:
         run_download(
             "Downloading Java...",
-            lambda prog: download_temurin_jdk(dest_parent=user_data_dir() / "temurin_bundle", progress=prog),
+            lambda prog: download_temurin_jdk(
+                dest_parent=user_data_dir() / "temurin_bundle",
+                progress=prog,
+                feature_version=java_to_download(),
+            ),
             "JAVA_EXECUTABLE",
         )
 

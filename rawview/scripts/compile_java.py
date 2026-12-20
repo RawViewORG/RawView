@@ -10,7 +10,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 from rawview.config import user_settings_env_path
-from rawview.ghidra.bridge import _find_py4j_jar
+from rawview.ghidra.bridge import MissingJavaError, _find_py4j_jar, default_java_executable
 
 
 def _repo_root() -> Path:
@@ -57,7 +57,13 @@ def main() -> int:
         print(f"GHIDRA_INSTALL_DIR is not a directory: {gh}. Skip compile.")
         return 0
 
-    java = shutil_which_java()
+    # The same choice the app makes: Ghidra's classes are built for its minimum Java (25 from
+    # Ghidra 12.2), so an older javac on PATH can't read them.
+    try:
+        java = default_java_executable(os.environ.get("JAVA_EXECUTABLE", ""), ghidra_install_dir=gh)
+    except (MissingJavaError, FileNotFoundError) as e:
+        print(e)
+        return 1
     javac = _javac_from_java(java)
     src_dir = _repo_root() / "rawview" / "java" / "io" / "rawview" / "ghidra"
     out_dir = _repo_root() / "rawview" / "java" / "out"
@@ -90,16 +96,6 @@ def main() -> int:
     print(f"OK: class files in {out_dir}")
     print("Set in .env: RAWVIEW_JAVA_CLASSES_DIR=" + str(out_dir))
     return 0
-
-
-def shutil_which_java() -> str:
-    import shutil
-
-    j = shutil.which("java")
-    exe = os.environ.get("JAVA_EXECUTABLE", "").strip()
-    if exe:
-        return exe
-    return j or "java"
 
 
 if __name__ == "__main__":

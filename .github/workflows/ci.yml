@@ -121,15 +121,15 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e ".[dev,discord]"
 
-      - name: Set up JDK 21
+      - name: Set up JDK 25
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "21"
+          java-version: "25"
 
       - name: Download and extract Ghidra
         run: |
-          url="https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_12.1.4_build/ghidra_12.1.4_PUBLIC_20260921.zip"
+          url="https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_12.2_build/ghidra_12.2_PUBLIC_20261016.zip"
           zip_path="$RUNNER_TEMP/ghidra.zip"
           extract_dir="$RUNNER_TEMP/ghidra"
           curl -fL --retry 3 -o "$zip_path" "$url"

@@ -32,6 +32,10 @@ class MissingJavaError(RuntimeError):
     """No usable JVM: not on PATH, no Ghidra-bundled JDK, and user did not set a valid JAVA_EXECUTABLE."""
 
 
+class JavaTooOldError(MissingJavaError):
+    """Java was found, but every one is older than the Ghidra install requires."""
+
+
 class GhidraBusy(RuntimeError):
     """Another call holds the Py4J mutex (an import, auto-analysis) and this caller chose not to wait."""
 
@@ -897,33 +901,148 @@ def _bundled_java_from_ghidra(ghidra_install: Path) -> str | None:
     return None
 
 
+# Ghidra 11 and 12.0/12.1 run on Java 21; a Ghidra that does not say otherwise gets that.
+_FALLBACK_JAVA_MIN = 21
+
+_java_versions: dict[str, int | None] = {}
+
+
+def ghidra_java_min(ghidra_install_dir: Path | None) -> int:
+    """The oldest Java this Ghidra runs on, from its ``Ghidra/application.properties``.
+
+    12.2 moved to Java 25: Ghidra's classes are built for it, so an older JVM fails to load
+    them. Reading Ghidra's own number keeps this right for releases after 12.2 too.
+    """
+    if ghidra_install_dir is None:
+        return _FALLBACK_JAVA_MIN
+    props = Path(ghidra_install_dir) / "Ghidra" / "application.properties"
+    try:
+        text = props.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return _FALLBACK_JAVA_MIN
+    for line in text.splitlines():
+        key, sep, value = line.partition("=")
+        if sep and key.strip() == "application.java.min":
+            m = re.match(r"\s*(\d+)", value)
+            if m:
+                return int(m.group(1))
+    return _FALLBACK_JAVA_MIN
+
+
+def _java_major(version: str) -> int | None:
+    """``"25.0.5.1"`` -> 25, ``"1.8.0_402"`` -> 8."""
+    m = re.match(r"\s*1\.(\d+)", version) or re.match(r"\s*(\d+)", version)
+    return int(m.group(1)) if m else None
+
+
+def java_feature_version(java_exe: str) -> int | None:
+    """The major version of a ``java`` binary (8, 17, 21, 25, ...), or ``None`` if unknown.
+
+    Reads the JDK's ``release`` file when there is one, else asks ``java -version``.
+    """
+    try:
+        real = Path(java_exe).resolve()
+    except OSError:
+        real = Path(java_exe)
+    key = str(real)
+    if key in _java_versions:
+        return _java_versions[key]
+    version: int | None = None
+    try:
+        text = (real.parent.parent / "release").read_text(encoding="utf-8", errors="replace")
+        m = re.search(r'^JAVA_VERSION="([^"]+)"', text, re.MULTILINE)
+        if m:
+            version = _java_major(m.group(1))
+    except OSError:
+        pass
+    if version is None:
+        try:
+            r = subprocess.run(
+                [key, "-version"],
+                capture_output=True,
+                text=True,
+                timeout=20,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            m = re.search(r'version "([^"]+)"', r.stderr + r.stdout)
+            if m:
+                version = _java_major(m.group(1))
+        except (OSError, subprocess.SubprocessError):
+            pass
+    _java_versions[key] = version
+    return version
+
+
+def _downloaded_javas() -> list[str]:
+    """JDKs RawView downloaded (Settings or the boot screen), newest feature version first."""
+    from rawview.config import user_data_dir
+
+    exe = "java.exe" if sys.platform == "win32" else "java"
+    found: list[tuple[int, str]] = []
+    root = user_data_dir() / "temurin_bundle"
+    for extract in root.glob("temurin*_extract"):
+        m = re.match(r"temurin(\d+)_extract$", extract.name)
+        for java in extract.glob(f"*/bin/{exe}"):
+            found.append((int(m.group(1)) if m else 0, str(java)))
+        # macOS archives nest the JDK under Contents/Home.
+        for java in extract.glob(f"*/Contents/Home/bin/{exe}"):
+            found.append((int(m.group(1)) if m else 0, str(java)))
+    return [j for _, j in sorted(found, reverse=True)]
+
+
 def default_java_executable(
     settings_java: str,
     *,
     ghidra_install_dir: Path | None = None,
 ) -> str:
     """
-    Resolve the JVM used to launch ``GhidraServer``.
+    Resolve the JVM used to launch ``GhidraServer``: the first that is new enough for this
+    Ghidra (see :func:`ghidra_java_min`).
 
-    Order: explicit ``JAVA_EXECUTABLE`` (if not the placeholder ``java``), ``PATH``,
-    then Ghidra's bundled JDK when ``ghidra_install_dir`` is set.
+    Order: explicit ``JAVA_EXECUTABLE`` (if not the placeholder ``java``), ``PATH``, JDKs
+    RawView downloaded, then Ghidra's bundled JDK when ``ghidra_install_dir`` is set. A
+    ``java`` whose version can't be read is taken as it is. When the explicit one is too
+    old (a Java 21 RawView downloaded for an earlier Ghidra, say), a newer one found
+    elsewhere is used instead; when every one is too old, :class:`JavaTooOldError`.
     """
+    need = ghidra_java_min(ghidra_install_dir)
+    candidates: list[str] = []
     j = (settings_java or "").strip()
     if j and j.lower() != "java":
         p = Path(j)
-        if p.is_file():
-            return str(p.resolve())
-        raise FileNotFoundError(
-            f"JAVA_EXECUTABLE is set but is not a file: {j!r}. Fix it in Settings or clear it to auto-detect."
-        )
+        if not p.is_file():
+            raise FileNotFoundError(
+                f"JAVA_EXECUTABLE is set but is not a file: {j!r}. Fix it in Settings or clear it to auto-detect."
+            )
+        candidates.append(str(p.resolve()))
     which = shutil.which("java")
     if which:
-        return which
-    if ghidra_install_dir is not None:
-        bundled = _bundled_java_from_ghidra(ghidra_install_dir)
-        if bundled:
-            logger.info("Using Ghidra-bundled Java: %s", bundled)
-            return bundled
+        candidates.append(which)
+    candidates.extend(_downloaded_javas())
+    bundled = _bundled_java_from_ghidra(ghidra_install_dir) if ghidra_install_dir is not None else None
+    if bundled:
+        candidates.append(bundled)
+
+    too_old: list[tuple[str, int]] = []
+    for java in dict.fromkeys(candidates):
+        version = java_feature_version(java)
+        if version is not None and version < need:
+            too_old.append((java, version))
+            continue
+        if too_old:
+            logger.warning(
+                "Java %s at %s is too old for this Ghidra (needs %s); using %s",
+                too_old[0][1], too_old[0][0], need, java,
+            )
+        elif java == bundled:
+            logger.info("Using Ghidra-bundled Java: %s", java)
+        return java
+    if too_old:
+        found = ", ".join(f"Java {v} ({p})" for p, v in too_old)
+        raise JavaTooOldError(
+            f"This Ghidra needs Java {need} or newer; found only {found}. Use Download JDK in "
+            "the boot screen or Settings, or set JAVA_EXECUTABLE to a newer JDK."
+        )
     raise MissingJavaError(
         "No java on PATH and no bundled JDK next to Ghidra (expected jdk/bin/java under the "
         f"Ghidra install root{f' ({ghidra_install_dir})' if ghidra_install_dir is not None else ''}). "
