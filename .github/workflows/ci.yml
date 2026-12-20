@@ -87,11 +87,15 @@ jobs:
               "rawview.agent.conversation_summarize",
               "rawview.agent.brain",
               "rawview.qt_ui.settings_dialog",
+              "rawview.triage",
           ]
           for name in modules:
               importlib.import_module(name)
               print("ok", name)
           PY
+
+      - name: Unit tests
+        run: python -m unittest discover -s tests -v
 
   # ── macOS packaging, on demand ────────────────────────────────────────────
   # release.yml builds this for real on every tag; run it here from a branch to

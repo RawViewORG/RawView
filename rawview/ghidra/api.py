@@ -397,6 +397,29 @@ class GhidraAPI:
         data = json.loads(raw)
         return data if isinstance(data, dict) else {}
 
+    def file_offsets_to_addresses(self, offsets: list[int]) -> dict[int, list[str]]:
+        """Program addresses where Ghidra loaded each file offset (``[]`` when it didn't).
+
+        Batched: one bridge call per 20,000 offsets. A bridge built before this call existed
+        gives ``{}``, and triage then falls back to header arithmetic.
+        """
+        out: dict[int, list[str]] = {}
+        clean = [int(o) for o in offsets if int(o) >= 0]
+        for start in range(0, len(clean), 20000):
+            csv = ",".join(str(o) for o in clean[start : start + 20000])
+            try:
+                raw = str(self.bridge.invoke_java(lambda ep, c=csv: ep.fileOffsetsToAddressesJson(c)))
+            except Exception as e:
+                if _java_rpc_method_missing(e):
+                    return {}
+                raise
+            data = json.loads(raw)
+            if isinstance(data, dict):
+                for k, v in data.items():
+                    if isinstance(v, list):
+                        out[int(k)] = [str(a) for a in v]
+        return out
+
     def read_bytes(self, address: str, length: int = 16) -> dict[str, Any]:
         """Raw bytes at ``address`` as hex (up to 4096)."""
         raw = str(self.bridge.invoke_java(lambda ep: ep.readBytesJson(address, int(length))))

@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+### Triage tab
+
+A first look at a sample before reading any code, from the file on disk:
+
+- MD5, SHA-1 and SHA-256 to look it up, and for PE files the imphash and Rich header hash
+  to find its relatives. Copy report puts it all on the clipboard as text.
+- Every section with its address, sizes, entropy and permissions, the overlay after the
+  image, the build time and the entry point. Addresses come from Ghidra's own record of
+  where it loaded each file byte, so they are right for a PIE ELF and a rebased PE too.
+  Double-click a section, or click the entry point, to go there.
+- What the imports say it can do, grouped: injection into other processes, network,
+  crypto, anti-debugging, keyboard hooks, services, token tricks.
+- Hints, marked high, medium or note, when the code at the entry point is likely a
+  packer's stub rather than the program: section names UPX, ASPack, MPRESS, Themida,
+  VMProtect and others leave behind; executable sections with entropy over 7.2;
+  writable and executable sections; sections empty on disk but executable in memory; an
+  entry point in the last section or outside every one; a handful of imports with
+  `LoadLibrary`/`GetProcAddress`; data appended after the image. ELF files get the UPX
+  marker, missing section headers, writable and executable segments, static linking and
+  stripping. A file that changed on disk since Ghidra imported it is flagged.
+- The agent has it as the `triage_file` tool, so it can tell an unpacker from a payload
+  before it starts decompiling.
+
+PE parsing uses `pefile` (new dependency). The report is cached per file, and a broken
+header costs only the part it breaks.
+
 ### Ghidra 12.2, on Java 25
 
 The bundled and default Ghidra moves from 12.1.4 to 12.2. What it changes for hostile

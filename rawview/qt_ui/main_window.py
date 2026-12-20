@@ -75,6 +75,7 @@ from rawview.qt_ui.agent_chips import AgentQuickActions, AgentWelcome
 from rawview.qt_ui.callgraph_panel import CallGraphPanel
 from rawview.qt_ui.patches_panel import PatchesPanel
 from rawview.qt_ui.search_panel import SearchPanel
+from rawview.qt_ui.triage_panel import TriagePanel
 from rawview.qt_ui.diff_panel import DiffPanel
 from rawview.qt_ui.controller import RawViewQtController
 from rawview.qt_ui.hex_view import HexViewPanel
@@ -573,12 +574,14 @@ class MainWindow(QMainWindow):
         self._callgraph = CallGraphPanel()
         self._patches = PatchesPanel(mono)
         self._search = SearchPanel(mono)
+        self._triage = TriagePanel(mono)
         self._diff = DiffPanel(mono)
 
         tabs = QTabWidget()
         tabs.addTab(self._decompiler, "Decompiler")
         tabs.addTab(self._disasm, "Disassembly")
         tabs.addTab(self._hex_panel, "Hex")
+        tabs.addTab(self._triage, "Triage")
         tabs.addTab(self._strings_table, "Strings")
         tabs.addTab(self._imports_table, "Imports")
         tabs.addTab(self._exports_table, "Exports")
@@ -1214,6 +1217,7 @@ class MainWindow(QMainWindow):
             ("Decompiler", self._decompiler),
             ("Disassembly", self._disasm),
             ("Hex", self._hex_panel),
+            ("Triage", self._triage),
             ("Strings", self._strings_table),
             ("Imports", self._imports_table),
             ("Exports", self._exports_table),
@@ -1423,6 +1427,9 @@ class MainWindow(QMainWindow):
         self._patches.revert_requested.connect(self._on_revert_patch)
         self._patches.export_requested.connect(self._export_patched_binary)
         c.search_results_updated.connect(self._search.load)
+        c.triage_updated.connect(self._triage.load)
+        self._triage.refresh_requested.connect(self._refresh_triage)
+        self._triage.navigate_requested.connect(self._ctrl.navigate_to_address)
         self._search.search_requested.connect(self._ctrl.search_program)
         self._search.navigate_requested.connect(self._ctrl.navigate_to_address)
         c.diff_updated.connect(self._diff.load)
@@ -1453,6 +1460,12 @@ class MainWindow(QMainWindow):
             self._ctrl.refresh_patches()
         if w is self._hex_panel:
             self._hex_panel.refresh_if_visible()
+        if w is self._triage and self._triage.stale:
+            self._refresh_triage()
+
+    def _refresh_triage(self) -> None:
+        self._triage.set_busy()
+        self._ctrl.refresh_triage()
 
     def _on_program(self, name: str) -> None:
         self._program_loaded = bool(name)
@@ -1470,6 +1483,9 @@ class MainWindow(QMainWindow):
         self._decompiler.setPlaceholderText(hint)
         self._disasm.setPlaceholderText(hint)
         self._discord.set_program(name or None)
+        self._triage.mark_stale()
+        if self._tabs.currentWidget() is self._triage:
+            self._refresh_triage()
 
     def _append_log(self, line: str) -> None:
         self.statusBar().showMessage(line, 8000)

@@ -27,6 +27,9 @@ dependencies = [
     "qtawesome>=1.3.0",
     # Syntax highlighting for code blocks in the agent feed (pure Python, small).
     "pygments>=2.17",
+    # PE headers for the Triage tab: imports, imphash and Rich header hash the same way
+    # VirusTotal and the rest of the field compute them (pure Python).
+    "pefile>=2024.8.26",
 ]
 
 [project.optional-dependencies]

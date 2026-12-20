@@ -1977,6 +1977,51 @@ public class GhidraBridge {
         return s == null ? "" : s;
     }
 
+    /**
+     * Where bytes of the original file were loaded, for a comma-separated batch of file
+     * offsets: {@code {"offset": ["address", ...]}}, offsets Ghidra did not load map to an
+     * empty list. Triage finds things in the file on disk and needs their addresses; this is
+     * Ghidra's own record of the load, right for every format and after a rebase.
+     */
+    public synchronized String fileOffsetsToAddressesJson(String offsetsCsv) throws Exception {
+        ensureProgram();
+        Memory mem = program.getMemory();
+        StringBuilder sb = new StringBuilder("{");
+        int n = 0;
+        for (String part : (offsetsCsv == null ? "" : offsetsCsv).split(",")) {
+            String t = part.trim();
+            if (t.isEmpty()) {
+                continue;
+            }
+            long off;
+            try {
+                off = Long.parseLong(t);
+            }
+            catch (NumberFormatException e) {
+                continue;
+            }
+            if (off < 0) {
+                continue;
+            }
+            if (n++ >= 20000) {
+                break;
+            }
+            List<Address> addrs = mem.locateAddressesForFileOffset(off);
+            if (sb.length() > 1) {
+                sb.append(',');
+            }
+            sb.append('"').append(off).append("\":[");
+            for (int i = 0; i < addrs.size() && i < 4; i++) {
+                if (i > 0) {
+                    sb.append(',');
+                }
+                sb.append('"').append(escapeJson(addrs.get(i).toString())).append('"');
+            }
+            sb.append(']');
+        }
+        return sb.append('}').toString();
+    }
+
     /** Raw bytes at an address as a hex string (up to {@link #MAX_READ_BYTES}). */
     public synchronized String readBytesJson(String addressText, int length) throws Exception {
         ensureProgram();

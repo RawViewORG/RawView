@@ -293,6 +293,21 @@ def _build_registry(
     def get_program_info(inp: dict[str, Any], api: GhidraAPI, _nav: Callable[[str], None]) -> str:
         return json.dumps(api.get_program_info())
 
+    def triage_file(_inp: dict[str, Any], api: GhidraAPI, _nav: Callable[[str], None]) -> str:
+        from rawview.triage import SourceMissing, triage_program
+
+        try:
+            report = triage_program(api)
+        except SourceMissing as e:
+            return json.dumps({"error": str(e)})
+        out = {k: v for k, v in report.items() if k != "seconds"}
+        out["sections"] = [
+            {k: v for k, v in s.items() if k != "header_address"} for s in report["sections"][:64]
+        ]
+        if len(report["sections"]) > 64:
+            out["sections_truncated"] = len(report["sections"])
+        return json.dumps(out)
+
     def read_bytes(inp: dict[str, Any], api: GhidraAPI, _nav: Callable[[str], None]) -> str:
         return json.dumps(api.read_bytes(str(inp["address"]), int(inp.get("length", 16) or 16)))
 
@@ -1047,6 +1062,22 @@ def _build_registry(
             ),
             parameters_schema={"type": "object", "properties": {}},
             handler=get_program_info,
+        ),
+        RegisteredTool(
+            name="triage_file",
+            description=(
+                "Static triage of the loaded sample, read from its file on disk: MD5, SHA-1, "
+                "SHA-256, overall entropy, format; for PE the imphash, Rich header hash, build "
+                "time, entry point, imports summary with capability groups (injection, "
+                "network, crypto, anti-debugging...), TLS callbacks, signature and overlay; per "
+                "section its address, sizes, entropy and permissions; and hints with a level "
+                "(high/medium/info) for packing and protection: packer section names, "
+                "high-entropy code, writable+executable sections, entry point placement, "
+                "run-time import resolution. Call it early on an unknown sample: high hints "
+                "mean the code you would decompile is an unpacker, not the payload."
+            ),
+            parameters_schema={"type": "object", "properties": {}},
+            handler=triage_file,
         ),
         RegisteredTool(
             name="read_bytes",

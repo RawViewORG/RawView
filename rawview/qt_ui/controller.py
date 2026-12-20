@@ -84,6 +84,7 @@ class RawViewQtController(QObject):
     patch_applied = Signal(object)  # dict result of a patch, assemble or revert
     patch_export_finished = Signal(object)  # dict from export_patched_file
     search_results_updated = Signal(object)  # dict from search_program
+    triage_updated = Signal(object)  # rawview.triage report, or {"error": ...}
     diff_progress = Signal(str)  # human-readable step while a comparison is being prepared
     diff_updated = Signal(object)  # dict from diff_programs
     mcp_state_changed = Signal(object)  # dict: running, port, error
@@ -1057,6 +1058,26 @@ class RawViewQtController(QObject):
                 )
 
         threading.Thread(target=work, name="rawview-search", daemon=True).start()
+
+    def refresh_triage(self) -> None:
+        """Triage the loaded program's file. Hashing and entropy read every byte: off-thread."""
+        if self._api is None:
+            self.triage_updated.emit({"error": "Open a binary, and its triage shows here."})
+            return
+
+        def work() -> None:
+            from rawview.triage import SourceMissing, triage_program
+
+            try:
+                assert self._api is not None
+                self.triage_updated.emit(triage_program(self._api))
+            except SourceMissing as e:
+                self.triage_updated.emit({"error": str(e)})
+            except Exception as e:
+                logger.exception("triage")
+                self.triage_updated.emit({"error": f"Triage failed: {str(e)[:300]}"})
+
+        threading.Thread(target=work, name="rawview-triage", daemon=True).start()
 
     # -- MCP endpoint -----------------------------------------------------------------
 
