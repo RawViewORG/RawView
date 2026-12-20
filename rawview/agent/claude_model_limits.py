@@ -116,13 +116,15 @@ _THINKING_ON_BY_DEFAULT_PREFIXES: tuple[str, ...] = (
 
 # Models whose thinking blocks are bound to the conversation prefix that produced them
 # ("preserved thinking"): replaying a block after an earlier message was dropped or
-# changed is an HTTP 400 for accounts created on or after 2026-08-31. Mythos 5.1 does
-# not run this check.
+# changed is an HTTP 400 for accounts created on or after 2026-08-31, and for every
+# account on Fable 5.2 and Mythos 5.2. Mythos 5.1 does not run this check.
 _HISTORY_BOUND_THINKING_PREFIXES: tuple[str, ...] = (
     "claude-opus-5-5",
     "claude-sonnet-5-5",
     "claude-haiku-5-5",
+    "claude-fable-5-2",
     "claude-fable-5-1",
+    "claude-mythos-5-2",
 )
 
 
@@ -179,7 +181,7 @@ def model_thinks_by_default(model: str) -> bool:
 
 def model_binds_thinking_to_history(model: str) -> bool:
     """True when replayed thinking blocks must sit on an unchanged history (Opus 5.5,
-    Sonnet 5.5, Haiku 5.5, Fable 5.1). A rolling window that drops old messages has to
+    Sonnet 5.5, Haiku 5.5, Fable 5.2 and 5.1, Mythos 5.2). A rolling window that drops old messages has to
     drop the thinking blocks it kept as well."""
     m = _normalize_claude_model_id(model)
     return any(m.startswith(p) for p in _HISTORY_BOUND_THINKING_PREFIXES)

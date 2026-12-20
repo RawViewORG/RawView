@@ -347,6 +347,24 @@ __TOOL_PROTOCOL__
                     )
                 return
 
+            if result.stop_reason == "refusal":
+                # The model declined. Asking again (the empty-turn nudge below) gets the same
+                # answer and hides the reason, so stop here and say why. Nothing from the
+                # declined turn goes into the history: it may end in a half-written tool call.
+                why = f" ({result.refusal})" if result.refusal else ""
+                self._emit(
+                    "agent_notice",
+                    {
+                        "message": (
+                            f"{self._provider.model} declined this request{why}. "
+                            "Saying what you are analysing and why can help, or pick another "
+                            "model in Settings."
+                        )
+                    },
+                )
+                self._emit("agent_done", {"stop_reason": "refusal"})
+                return
+
             blocks_out = list(result.assistant_blocks)
             tool_result_blocks: list[dict[str, Any]] = []
 

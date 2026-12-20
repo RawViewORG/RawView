@@ -63,6 +63,9 @@ class TurnResult:
     tool_calls: list[ToolCall] = field(default_factory=list)
     stop_reason: str = "end_turn"
     streamed: bool = False
+    # With stop_reason "refusal": why the model declined, as the API put it ("" if it said
+    # nothing). The category comes first when there is one, e.g. "cyber: ...".
+    refusal: str = ""
 
     @property
     def wants_tools(self) -> bool:

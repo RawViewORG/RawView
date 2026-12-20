@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Claude Fable 5.2, and a clear answer when the model declines
+
+- Claude Fable 5.2 (`claude-fable-5-2`) is in the model list. It thinks on every request
+  and takes effort up to `max`, like Fable 5.1. Its thinking blocks are bound to the
+  conversation before them on every account, so RawView drops them when the history
+  window trims, as it already did for Opus 5.5 and Fable 5.1.
+- When a model declined a request, RawView took the empty answer for a stall and asked
+  again, up to twice, then stopped without a word. It now stops at once and says the model
+  declined, with the reason the API gave (for example `cyber`), in the agent feed.
+
 ## 1.4.1
 
 ### Ghidra 12.1.4

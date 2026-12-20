@@ -85,6 +85,21 @@ def _block_to_api_dict(block: object) -> dict[str, Any] | None:
     return None
 
 
+
+def _refusal_text(details: Any) -> str:
+    """``stop_details`` of a refused turn as one line: ``"category: explanation"``.
+
+    Older SDKs keep the field as an unparsed extra (a dict); newer ones give an object.
+    """
+    if details is None:
+        return ""
+    get = details.get if isinstance(details, dict) else lambda k: getattr(details, k, None)
+    category = str(get("category") or "").strip()
+    explanation = str(get("explanation") or "").strip()
+    if category and explanation:
+        return f"{category}: {explanation}"
+    return category or explanation
+
 class AnthropicProvider(LLMProvider):
     id = "anthropic"
 
@@ -223,6 +238,8 @@ class AnthropicProvider(LLMProvider):
     def _to_turn_result(self, msg: Any, streamed: bool, emit: EmitFn) -> TurnResult:
         result = TurnResult(stop_reason=getattr(msg, "stop_reason", "end_turn") or "end_turn",
                             streamed=streamed)
+        if result.stop_reason == "refusal":
+            result.refusal = _refusal_text(getattr(msg, "stop_details", None))
         for block in msg.content:
             btype = getattr(block, "type", None)
             if btype == "text":
