@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### IOCs
+
+The Triage tab has an IOCs page: indicators in the sample's strings, ASCII and UTF-16, read
+from the file on disk so it works before analysis and covers the overlay.
+
+- URLs, domains, IPv4 addresses with ports, emails, registry keys, file paths, named
+  pipes, Bitcoin addresses (checksums verified, legacy and bech32), Ethereum and Monero
+  addresses, browser user agents and Telegram bot tokens.
+- Kept quiet on purpose: a domain needs a real top-level domain and lower case, so
+  `kernel32.dll` and `System.Net` are not hosts, and a name ending in a TLD that is also a
+  file extension (`build.sh`, `main.rs`) needs a subdomain. Version numbers are not IP
+  addresses. Certificate and schema hosts and private or loopback addresses are marked
+  common and hidden unless you untick Hide common.
+- Strings that run together (Rust and Go do not end them with a NUL, certificates put the
+  next ASN.1 byte right after a URL) are split back where the host ends.
+- Each row has its count, file offset and program address; double-click to go there, then
+  follow its xrefs to the code that uses it. Copy defanged gives `hxxp://evil[.]ru` style
+  values, one per line.
+- The agent gets the same list from the `extract_iocs` tool, with defanged values.
+
 ### Triage tab
 
 A first look at a sample before reading any code, from the file on disk:

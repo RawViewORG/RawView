@@ -14,9 +14,12 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QFont, QGuiApplication
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QCheckBox,
+    QComboBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QLineEdit,
     QPushButton,
     QSplitter,
     QTableWidget,
@@ -27,9 +30,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from rawview.triage.iocs import defang
 from rawview.triage.overview import summary_text
 
 _SECTION_COLUMNS = ("Name", "Address", "Virtual size", "Raw size", "Entropy", "Perms")
+_IOC_COLUMNS = ("Kind", "Value", "Count", "Address", "File offset")
 
 # Readable on light and dark themes alike: white text on a mid-tone badge.
 _LEVEL_BADGE = {
@@ -103,11 +108,64 @@ class TriagePanel(QWidget):
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
         self.tabs.addTab(overview, "Overview")
+        self.tabs.addTab(self._build_iocs(mono_font), "IOCs")
 
         root = QVBoxLayout(self)
         root.setContentsMargins(6, 6, 6, 6)
         root.addLayout(top)
         root.addWidget(self.tabs, 1)
+
+    def _build_iocs(self, mono_font: QFont | None) -> QWidget:
+        self._ioc_rows: list[dict[str, Any]] = []
+        self._ioc_kind = QComboBox()
+        self._ioc_kind.currentIndexChanged.connect(self._fill_iocs)
+        self._ioc_hide_common = QCheckBox("Hide common")
+        self._ioc_hide_common.setChecked(True)
+        self._ioc_hide_common.setToolTip(
+            "Hosts every signed file or manifest carries (certificate authorities, XML "
+            "schemas) and private or loopback IP addresses."
+        )
+        self._ioc_hide_common.toggled.connect(self._fill_iocs)
+        self._ioc_filter = QLineEdit()
+        self._ioc_filter.setPlaceholderText("Filter")
+        self._ioc_filter.setClearButtonEnabled(True)
+        self._ioc_filter.textChanged.connect(self._fill_iocs)
+        self._btn_ioc_defanged = QPushButton("Copy defanged")
+        self._btn_ioc_defanged.setToolTip("The listed values as hxxp://host[.]tld, one per line, safe to paste in a report.")
+        self._btn_ioc_defanged.clicked.connect(lambda: self._copy_iocs(defanged=True))
+        self._btn_ioc_copy = QPushButton("Copy")
+        self._btn_ioc_copy.setToolTip("The listed values as they are, one per line.")
+        self._btn_ioc_copy.clicked.connect(lambda: self._copy_iocs(defanged=False))
+        self._ioc_status = QLabel("")
+        self._ioc_status.setWordWrap(True)
+
+        self._iocs = QTableWidget(0, len(_IOC_COLUMNS))
+        self._iocs.setHorizontalHeaderLabels(list(_IOC_COLUMNS))
+        self._iocs.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self._iocs.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self._iocs.verticalHeader().setVisible(False)
+        self._iocs.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self._iocs.horizontalHeader().setSortIndicator(-1, Qt.SortOrder.AscendingOrder)
+        self._iocs.setSortingEnabled(True)
+        self._iocs.setToolTip("Double-click to go to where it is stored; xrefs from there lead to the code using it.")
+        self._iocs.cellDoubleClicked.connect(self._on_ioc_double_click)
+        if mono_font is not None:
+            self._iocs.setFont(mono_font)
+
+        row = QHBoxLayout()
+        row.addWidget(self._ioc_kind)
+        row.addWidget(self._ioc_hide_common)
+        row.addWidget(self._ioc_filter, 1)
+        row.addWidget(self._btn_ioc_defanged)
+        row.addWidget(self._btn_ioc_copy)
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 6, 0, 0)
+        lay.addLayout(row)
+        lay.addWidget(self._ioc_status)
+        lay.addWidget(self._iocs, 1)
+        self.load_iocs({"rows": []})
+        return page
 
     # ------------------------------------------------------------------ state
 
@@ -118,6 +176,82 @@ class TriagePanel(QWidget):
     def set_busy(self, name: str = "") -> None:
         self._status.setText(f"Reading {name}..." if name else "Reading the file...")
         self._btn_refresh.setEnabled(False)
+        self._ioc_status.setText("Reading the strings...")
+
+    def load_iocs(self, payload: dict[str, Any]) -> None:
+        """Indicators for the current program, or ``{"error": ...}``."""
+        if payload.get("error"):
+            self._ioc_rows = []
+            self._iocs.setRowCount(0)
+            self._ioc_status.setText(str(payload["error"]))
+            return
+        self._ioc_rows = list(payload.get("rows") or [])
+        current = self._ioc_kind.currentData()
+        counts: dict[str, int] = {}
+        for r in self._ioc_rows:
+            counts[r["kind"]] = counts.get(r["kind"], 0) + 1
+        self._ioc_kind.blockSignals(True)
+        self._ioc_kind.clear()
+        self._ioc_kind.addItem("All kinds", "")
+        for kind in sorted(counts):
+            self._ioc_kind.addItem(f"{kind} ({counts[kind]})", kind)
+        i = self._ioc_kind.findData(current) if current else 0
+        self._ioc_kind.setCurrentIndex(max(0, i))
+        self._ioc_kind.blockSignals(False)
+        self._fill_iocs()
+
+    def _visible_iocs(self) -> list[dict[str, Any]]:
+        kind = self._ioc_kind.currentData() or ""
+        hide = self._ioc_hide_common.isChecked()
+        needle = self._ioc_filter.text().strip().lower()
+        return [
+            r for r in self._ioc_rows
+            if (not kind or r["kind"] == kind)
+            and not (hide and r["common"])
+            and (not needle or needle in r["value"].lower())
+        ]
+
+    def _fill_iocs(self, *_args: Any) -> None:
+        rows = self._visible_iocs()
+        self._iocs.setSortingEnabled(False)
+        self._iocs.setRowCount(0)
+        for r in rows[:5000]:
+            i = self._iocs.rowCount()
+            self._iocs.insertRow(i)
+            kind = QTableWidgetItem(r["kind"])
+            kind.setData(Qt.ItemDataRole.UserRole, r)
+            self._iocs.setItem(i, 0, kind)
+            value = QTableWidgetItem(r["value"])
+            value.setToolTip(f"{r['encoding']}; defanged: {defang(r['kind'], r['value'])}")
+            self._iocs.setItem(i, 1, value)
+            self._iocs.setItem(i, 2, _num_item(int(r["count"]), str(r["count"])))
+            self._iocs.setItem(i, 3, QTableWidgetItem(r.get("address", "")))
+            self._iocs.setItem(i, 4, _num_item(int(r["offset"]), f"0x{int(r['offset']):x}"))
+        self._iocs.setSortingEnabled(True)
+        self._iocs.resizeColumnToContents(0)
+        hidden = sum(1 for r in self._ioc_rows if r["common"]) if self._ioc_hide_common.isChecked() else 0
+        total = len(self._ioc_rows)
+        if not total:
+            self._ioc_status.setText("No indicators in the strings." if self._report else "")
+        else:
+            text = f"{len(rows):,} shown of {total:,}"
+            if hidden:
+                text += f"; {hidden:,} common hidden"
+            self._ioc_status.setText(text + ".")
+        has = bool(rows)
+        self._btn_ioc_defanged.setEnabled(has)
+        self._btn_ioc_copy.setEnabled(has)
+
+    def _on_ioc_double_click(self, row: int, _column: int) -> None:
+        item = self._iocs.item(row, 3)
+        if item and item.text():
+            self.navigate_requested.emit(item.text())
+
+    def _copy_iocs(self, *, defanged: bool) -> None:
+        rows = self._visible_iocs()
+        text = "\n".join(defang(r["kind"], r["value"]) if defanged else r["value"] for r in rows)
+        QGuiApplication.clipboard().setText(text)
+        self._ioc_status.setText(f"Copied {len(rows):,} value{'s' if len(rows) != 1 else ''}.")
 
     def load(self, payload: dict[str, Any]) -> None:
         """Show a report, or ``{"error": ...}`` when there is nothing to triage."""

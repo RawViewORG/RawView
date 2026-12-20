@@ -239,7 +239,7 @@ def _build(path: Path) -> dict[str, Any]:
             "size": len(data),
             **_hashes(data),
             "entropy": round(entropy(data), 3),
-            "format": "unknown",
+            "format": "unknown format",
             "sections": [],
             "overlay": None,
             "hints": [],
@@ -258,7 +258,7 @@ def _build(path: Path) -> dict[str, Any]:
                 report["format"] = "Mach-O universal"
         except Exception as e:  # noqa: BLE001 - hostile headers: report what we have
             _hint(report["hints"], "medium", f"The headers could not be read in full ({e}).")
-        if report["format"] == "unknown" and report["entropy"] >= HIGH_ENTROPY:
+        if report["format"] == "unknown format" and report["entropy"] >= HIGH_ENTROPY:
             _hint(
                 report["hints"],
                 "medium",

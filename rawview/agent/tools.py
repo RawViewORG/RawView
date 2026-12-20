@@ -308,6 +308,41 @@ def _build_registry(
             out["sections_truncated"] = len(report["sections"])
         return json.dumps(out)
 
+    def extract_iocs(inp: dict[str, Any], api: GhidraAPI, _nav: Callable[[str], None]) -> str:
+        from rawview.triage import SourceMissing, defang, program_iocs
+        from rawview.triage.iocs import summarize
+
+        try:
+            rows = program_iocs(api)
+        except SourceMissing as e:
+            return json.dumps({"error": str(e)})
+        kinds = {str(k).strip().lower() for k in (inp.get("kinds") or []) if str(k).strip()}
+        include_common = bool(inp.get("include_common", False))
+        limit = max(1, min(int(inp.get("limit", 300) or 300), 2000))
+        shown = [
+            r for r in rows
+            if (include_common or not r["common"]) and (not kinds or r["kind"] in kinds)
+        ]
+        out = [
+            {
+                "kind": r["kind"],
+                "value": r["value"],
+                "defanged": defang(r["kind"], r["value"]),
+                "count": r["count"],
+                "address": r["address"],
+                "file_offset": r["offset"],
+                "encoding": r["encoding"],
+                **({"common": True} if r["common"] else {}),
+            }
+            for r in shown[:limit]
+        ]
+        return json.dumps({
+            "counts": summarize(rows, include_common=include_common),
+            "common_hidden": 0 if include_common else sum(1 for r in rows if r["common"]),
+            "iocs": out,
+            "truncated": len(shown) > limit,
+        })
+
     def read_bytes(inp: dict[str, Any], api: GhidraAPI, _nav: Callable[[str], None]) -> str:
         return json.dumps(api.read_bytes(str(inp["address"]), int(inp.get("length", 16) or 16)))
 
@@ -1078,6 +1113,35 @@ def _build_registry(
             ),
             parameters_schema={"type": "object", "properties": {}},
             handler=triage_file,
+        ),
+        RegisteredTool(
+            name="extract_iocs",
+            description=(
+                "Indicators of compromise in the loaded sample's strings (ASCII and UTF-16, read "
+                "from the file on disk, so it works before analysis and covers the overlay): "
+                "URLs, domains, IPv4 addresses with ports, emails, registry keys, file paths, "
+                "named pipes, Bitcoin (checksum-verified), Ethereum and Monero addresses, user "
+                "agents, Telegram bot tokens. Each comes with a defanged form for reports, how "
+                "often it occurs, and the program address of its first use (use get_xrefs_to on "
+                "it to find the code). Certificate and schema hosts and private or loopback "
+                "IPs are hidden as common unless include_common is set."
+            ),
+            parameters_schema={
+                "type": "object",
+                "properties": {
+                    "kinds": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": (
+                            "Only these kinds: url, domain, ipv4, email, registry, path, pipe, "
+                            "bitcoin, ethereum, monero, user-agent, telegram-token. Empty: all."
+                        ),
+                    },
+                    "include_common": {"type": "boolean", "description": "Also list common hosts and private IPs."},
+                    "limit": {"type": "integer", "description": "At most this many (default 300, max 2000)."},
+                },
+            },
+            handler=extract_iocs,
         ),
         RegisteredTool(
             name="read_bytes",

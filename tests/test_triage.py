@@ -124,7 +124,7 @@ class TriageTest(unittest.TestCase):
 
     def test_unknown_high_entropy_blob(self) -> None:
         r = triage_file(self.write("blob.bin", self.rng.randbytes(65536)))
-        self.assertEqual(r["format"], "unknown")
+        self.assertEqual(r["format"], "unknown format")
         self.assertIn("encrypted or compressed", _texts(r, "medium"))
 
     def test_empty_file(self) -> None:
