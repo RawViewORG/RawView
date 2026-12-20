@@ -157,9 +157,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # macos-14 is arm64. macos-13 was retired on 2025-12-04, so Intel builds
+          # macos-15 is arm64 (macos-14 is no longer offered). macos-13 was retired
+          # on 2025-12-04, so Intel builds
           # use macos-15-intel - the last x86_64 image, available until Aug 2027.
-          - runner: macos-14
+          - runner: macos-15
             label: Apple Silicon
           - runner: macos-15-intel
             label: Intel
