@@ -35,6 +35,8 @@ from rawview.triage.overview import summary_text
 
 _SECTION_COLUMNS = ("Name", "Address", "Virtual size", "Raw size", "Entropy", "Perms")
 _IOC_COLUMNS = ("Kind", "Value", "Count", "Address", "File offset")
+_CRYPTO_COLUMNS = ("Algorithm", "What", "Confidence", "Byte order", "Address", "File offset")
+_CONFIDENCE_ORDER = {"high": 0, "medium": 1, "low": 2}
 
 # Readable on light and dark themes alike: white text on a mid-tone badge.
 _LEVEL_BADGE = {
@@ -109,6 +111,7 @@ class TriagePanel(QWidget):
         self.tabs.setDocumentMode(True)
         self.tabs.addTab(overview, "Overview")
         self.tabs.addTab(self._build_iocs(mono_font), "IOCs")
+        self.tabs.addTab(self._build_crypto(mono_font), "Crypto")
 
         root = QVBoxLayout(self)
         root.setContentsMargins(6, 6, 6, 6)
@@ -167,6 +170,47 @@ class TriagePanel(QWidget):
         self.load_iocs({"rows": []})
         return page
 
+    def _build_crypto(self, mono_font: QFont | None) -> QWidget:
+        self._crypto_rows: list[dict[str, Any]] = []
+        self._crypto_summary = QLabel("")
+        self._crypto_summary.setWordWrap(True)
+        self._crypto_summary.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self._crypto_hide_low = QCheckBox("Hide low confidence")
+        self._crypto_hide_low.setChecked(True)
+        self._crypto_hide_low.setToolTip(
+            "Low: the standard Base64 alphabet, the golden-ratio number TEA shares with many "
+            "hash functions, and PEM header text with no key after it."
+        )
+        self._crypto_hide_low.toggled.connect(self._fill_crypto)
+        self._btn_crypto_copy = QPushButton("Copy")
+        self._btn_crypto_copy.setToolTip("The listed rows as text.")
+        self._btn_crypto_copy.clicked.connect(self._copy_crypto)
+
+        self._crypto = QTableWidget(0, len(_CRYPTO_COLUMNS))
+        self._crypto.setHorizontalHeaderLabels(list(_CRYPTO_COLUMNS))
+        self._crypto.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self._crypto.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self._crypto.verticalHeader().setVisible(False)
+        self._crypto.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self._crypto.horizontalHeader().setSortIndicator(-1, Qt.SortOrder.AscendingOrder)
+        self._crypto.setSortingEnabled(True)
+        self._crypto.setToolTip("Double-click to go to the table or constant; its xrefs lead to the routine.")
+        self._crypto.cellDoubleClicked.connect(self._on_crypto_double_click)
+        if mono_font is not None:
+            self._crypto.setFont(mono_font)
+
+        row = QHBoxLayout()
+        row.addWidget(self._crypto_summary, 1)
+        row.addWidget(self._crypto_hide_low)
+        row.addWidget(self._btn_crypto_copy)
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 6, 0, 0)
+        lay.addLayout(row)
+        lay.addWidget(self._crypto, 1)
+        self.load_crypto({"rows": []})
+        return page
+
     # ------------------------------------------------------------------ state
 
     def mark_stale(self) -> None:
@@ -177,6 +221,65 @@ class TriagePanel(QWidget):
         self._status.setText(f"Reading {name}..." if name else "Reading the file...")
         self._btn_refresh.setEnabled(False)
         self._ioc_status.setText("Reading the strings...")
+        self._crypto_summary.setText("Looking for crypto constants...")
+
+    def load_crypto(self, payload: dict[str, Any]) -> None:
+        """Crypto constants for the current program, or ``{"error": ...}``."""
+        if payload.get("error"):
+            self._crypto_rows = []
+            self._crypto.setRowCount(0)
+            self._crypto_summary.setText(str(payload["error"]))
+            self._btn_crypto_copy.setEnabled(False)
+            return
+        self._crypto_rows = list(payload.get("rows") or [])
+        self._fill_crypto()
+
+    def _visible_crypto(self) -> list[dict[str, Any]]:
+        hide = self._crypto_hide_low.isChecked()
+        return [r for r in self._crypto_rows if not (hide and r["confidence"] == "low")]
+
+    def _fill_crypto(self, *_args: Any) -> None:
+        from rawview.triage.crypto import summarize
+
+        rows = self._visible_crypto()
+        self._crypto.setSortingEnabled(False)
+        self._crypto.setRowCount(0)
+        for r in rows:
+            i = self._crypto.rowCount()
+            self._crypto.insertRow(i)
+            self._crypto.setItem(i, 0, QTableWidgetItem(r["algorithm"]))
+            what = QTableWidgetItem(r["what"])
+            what.setToolTip(r["what"])
+            self._crypto.setItem(i, 1, what)
+            self._crypto.setItem(i, 2, _num_item(_CONFIDENCE_ORDER[r["confidence"]], r["confidence"]))
+            self._crypto.setItem(i, 3, QTableWidgetItem(r["endian"]))
+            self._crypto.setItem(i, 4, QTableWidgetItem(r.get("address", "")))
+            self._crypto.setItem(i, 5, _num_item(int(r["offset"]), f"0x{int(r['offset']):x}"))
+        self._crypto.setSortingEnabled(True)
+        self._crypto.resizeColumnToContents(0)
+        found = [s for s in summarize(rows)]
+        if found:
+            self._crypto_summary.setText("Found: " + ", ".join(
+                f"{s['algorithm']} ({s['confidence']})" for s in found
+            ))
+        elif self._crypto_rows:
+            self._crypto_summary.setText("Only low-confidence hits; untick the box to see them.")
+        else:
+            self._crypto_summary.setText("No crypto constants found." if self._report else "")
+        self._btn_crypto_copy.setEnabled(bool(rows))
+
+    def _on_crypto_double_click(self, row: int, _column: int) -> None:
+        item = self._crypto.item(row, 4)
+        if item and item.text():
+            self.navigate_requested.emit(item.text())
+
+    def _copy_crypto(self) -> None:
+        lines = [
+            f"{r['algorithm']}\t{r['what']}\t{r['confidence']}\t{r.get('address') or hex(r['offset'])}"
+            for r in self._visible_crypto()
+        ]
+        QGuiApplication.clipboard().setText("\n".join(lines))
+        self._crypto_summary.setText(f"Copied {len(lines):,} row{'s' if len(lines) != 1 else ''}.")
 
     def load_iocs(self, payload: dict[str, Any]) -> None:
         """Indicators for the current program, or ``{"error": ...}``."""

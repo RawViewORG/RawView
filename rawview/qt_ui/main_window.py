@@ -1429,6 +1429,7 @@ class MainWindow(QMainWindow):
         c.search_results_updated.connect(self._search.load)
         c.triage_updated.connect(self._triage.load)
         c.triage_iocs_updated.connect(self._triage.load_iocs)
+        c.triage_crypto_updated.connect(self._triage.load_crypto)
         self._triage.refresh_requested.connect(self._refresh_triage)
         self._triage.navigate_requested.connect(self._ctrl.navigate_to_address)
         self._search.search_requested.connect(self._ctrl.search_program)

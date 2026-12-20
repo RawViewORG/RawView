@@ -343,6 +343,33 @@ def _build_registry(
             "truncated": len(shown) > limit,
         })
 
+    def find_crypto_constants(inp: dict[str, Any], api: GhidraAPI, _nav: Callable[[str], None]) -> str:
+        from rawview.triage import SourceMissing, program_crypto
+        from rawview.triage.crypto import summarize
+
+        try:
+            rows = program_crypto(api)
+        except SourceMissing as e:
+            return json.dumps({"error": str(e)})
+        if not inp.get("include_low", False):
+            rows = [r for r in rows if r["confidence"] != "low"]
+        return json.dumps({
+            "algorithms": summarize(rows),
+            "hits": [
+                {
+                    "algorithm": r["algorithm"],
+                    "what": r["what"],
+                    "confidence": r["confidence"],
+                    "byte_order": r["endian"],
+                    "address": r["address"],
+                    "file_offset": r["offset"],
+                    **({"count": r["count"]} if r["count"] > 1 else {}),
+                }
+                for r in rows[:200]
+            ],
+            "truncated": len(rows) > 200,
+        })
+
     def read_bytes(inp: dict[str, Any], api: GhidraAPI, _nav: Callable[[str], None]) -> str:
         return json.dumps(api.read_bytes(str(inp["address"]), int(inp.get("length", 16) or 16)))
 
@@ -1142,6 +1169,29 @@ def _build_registry(
                 },
             },
             handler=extract_iocs,
+        ),
+        RegisteredTool(
+            name="find_crypto_constants",
+            description=(
+                "Which ciphers, hashes and encodings the loaded sample carries, from the "
+                "constants they leave in the file: AES S-boxes and T-tables, SHA-1/SHA-2/SHA-3, "
+                "MD5, CRC-32, ChaCha20/Salsa20, Blowfish, DES, RC5/RC6, TEA, FNV-1a (API name "
+                "hashing), the secp256k1 and P-256 primes, RSA key blobs and PEM keys, and "
+                "custom Base64 alphabets (high confidence; malware uses them to hide strings). "
+                "Both byte orders. Constants that code holds as immediates are only reported "
+                "when several sit together. Each hit has the program address of the table or "
+                "code; get_xrefs_to on a table finds the routine using it."
+            ),
+            parameters_schema={
+                "type": "object",
+                "properties": {
+                    "include_low": {
+                        "type": "boolean",
+                        "description": "Also list low-confidence hits (standard Base64 alphabet, TEA delta, PEM header text).",
+                    },
+                },
+            },
+            handler=find_crypto_constants,
         ),
         RegisteredTool(
             name="read_bytes",

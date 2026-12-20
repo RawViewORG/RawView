@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+### Crypto constants
+
+The Triage tab has a Crypto page, and the agent a `find_crypto_constants` tool: which
+ciphers, hashes and encodings the sample carries, found from the numbers they leave in the
+file, in both byte orders.
+
+- Tables: AES S-box, inverse S-box and T-tables, SHA-256/512 round constants and initial
+  hashes (also BLAKE2), SHA-3 round constants, the MD5 sine table, CRC-32, the Blowfish
+  P-array, DES S-box and permutation, the secp256k1 and P-256 primes.
+- Strings and blobs: ChaCha20/Salsa20 "expand 32-byte k", CryptoAPI and BCrypt RSA key
+  blobs, DER and PEM keys (header text a parser carries, with no key after it, is marked
+  low), and custom Base64 alphabets, which malware uses to hide its strings.
+- Constants held in code as immediates (SHA-1, SHA-256, MD5, ChaCha, RC5, FNV-1a) are only
+  reported when several sit close together, so one number that happens to match is not a
+  finding.
+- The tables are computed from their definitions, not typed in, and checked against the
+  published values in the tests.
+- Each hit links to its program address; the xrefs of a table lead to the routine.
+
 ### IOCs
 
 The Triage tab has an IOCs page: indicators in the sample's strings, ASCII and UTF-16, read

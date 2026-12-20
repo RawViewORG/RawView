@@ -86,6 +86,7 @@ class RawViewQtController(QObject):
     search_results_updated = Signal(object)  # dict from search_program
     triage_updated = Signal(object)  # rawview.triage report, or {"error": ...}
     triage_iocs_updated = Signal(object)  # {"rows": [...]} from program_iocs, or {"error": ...}
+    triage_crypto_updated = Signal(object)  # {"rows": [...]} from program_crypto, or {"error": ...}
     diff_progress = Signal(str)  # human-readable step while a comparison is being prepared
     diff_updated = Signal(object)  # dict from diff_programs
     mcp_state_changed = Signal(object)  # dict: running, port, error
@@ -1067,7 +1068,7 @@ class RawViewQtController(QObject):
             return
 
         def work() -> None:
-            from rawview.triage import SourceMissing, program_iocs, triage_program
+            from rawview.triage import SourceMissing, program_crypto, program_iocs, triage_program
 
             # The overview first: it is quick, and the strings scan reads the file again.
             try:
@@ -1076,6 +1077,7 @@ class RawViewQtController(QObject):
             except SourceMissing as e:
                 self.triage_updated.emit({"error": str(e)})
                 self.triage_iocs_updated.emit({"error": str(e)})
+                self.triage_crypto_updated.emit({"error": str(e)})
                 return
             except Exception as e:
                 logger.exception("triage")
@@ -1085,6 +1087,11 @@ class RawViewQtController(QObject):
             except Exception as e:
                 logger.exception("triage iocs")
                 self.triage_iocs_updated.emit({"error": f"Reading the strings failed: {str(e)[:300]}"})
+            try:
+                self.triage_crypto_updated.emit({"rows": program_crypto(self._api)})
+            except Exception as e:
+                logger.exception("triage crypto")
+                self.triage_crypto_updated.emit({"error": f"Looking for crypto constants failed: {str(e)[:300]}"})
 
         threading.Thread(target=work, name="rawview-triage", daemon=True).start()
 

@@ -40,6 +40,7 @@ AI-assisted reverse engineering for **Ghidra**: a **Qt (PySide6)** desktop app t
 - Docked panes, themes, shortcuts, work notes, and optional RE session archives (`.rvre.zip` style workflow).
 - **Triage** tab for a first look at a sample: MD5/SHA-1/SHA-256, imphash and Rich header hash, per-section entropy and permissions, overlay, what the imports say it can do, and hints when it is packed or protected (packer section names, high-entropy code, writable and executable sections, entry point placement, imports resolved at run time). Every address links into the listing.
 - **IOCs** next to it: URLs, domains, IP addresses, emails, registry keys, paths, named pipes, wallet addresses, user agents and Telegram bot tokens from the ASCII and UTF-16 strings, with a copy-defanged button for reports.
+- **Crypto**: which ciphers, hashes and encodings a sample carries, from the tables and constants they leave behind (AES, SHA-1/2/3, MD5, CRC-32, ChaCha20, Blowfish, DES, RC5, TEA, FNV-1a, curve primes, RSA and PEM keys, custom Base64 alphabets), each linked to where it sits.
 - **Call graph**, **patching** (byte edits, an assembler, and export of the patched binary), **search everywhere** across functions/symbols/strings/imports/exports/data, and a **function-level diff** against a second binary.
 - Packaged for all three desktops: **PyInstaller** onedir plus a per-user **WiX MSI** (Windows), `.deb`/`.rpm`/`.AppImage` (Linux), and a signed-ad-hoc `.app` inside a `.dmg` (macOS, Apple Silicon and Intel). Prebuilt installers are on the **Releases** tab.
 
@@ -121,8 +122,8 @@ claude mcp add rawview -- rawview-mcp
 
 3. Leave RawView open and ask Claude Code about the binary you have loaded.
 
-All 58 tools are exposed: decompile, disassemble, strings, xrefs, call graph, search, triage,
-IOC extraction, patching, binary diff, renaming and retyping. Because it drives the window you are already looking at rather
+All 59 tools are exposed: decompile, disassemble, strings, xrefs, call graph, search, triage,
+IOC extraction, crypto constants, patching, binary diff, renaming and retyping. Because it drives the window you are already looking at rather
 than a second headless copy of Ghidra, "what is this function doing" works without you pasting an
 address, and anything it renames or navigates to appears in front of you.
 
