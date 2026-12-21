@@ -4,233 +4,175 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>RawView: reverse engineering with Ghidra inside</title>
-<meta name="description" content="RawView is a free desktop app for reverse engineering. Ghidra's analysis and decompiler in one fast window, with triage, IOCs, crypto detection and an AI agent that works through the binary with you.">
+<meta name="description" content="RawView is a free desktop app for reverse engineering, built on Ghidra. Decompiler, disassembly, hex, xrefs and a triage tab in one window, for Windows, macOS and Linux.">
 <meta property="og:title" content="RawView 1.4.2">
-<meta property="og:description" content="Free reverse engineering for Windows, macOS and Linux. Ghidra 12.2 inside, triage in one tab, and an AI agent if you want one.">
+<meta property="og:description" content="A free desktop app for reverse engineering, built on Ghidra 12.2. Windows, macOS and Linux.">
 <meta property="og:image" content="https://rawview.codeminute.dev/og.png">
 <meta property="og:url" content="https://rawview.codeminute.dev/">
 <meta property="og:type" content="website">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="theme-color" content="#15161e">
+<meta name="theme-color" content="#ffffff">
 <link rel="icon" href="img/favicon.png">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 
-<header class="top">
-  <div class="wrap bar">
-    <a class="brand" href="./"><img src="img/eye.png" alt="" width="46" height="27">RawView</a>
-    <nav>
-      <a href="#triage">Triage</a>
-      <a href="#agent">Agent</a>
-      <a href="#features">Features</a>
-      <a href="#download" class="pill">Download</a>
-    </nav>
-  </div>
+<header class="page masthead">
+  <a class="logo" href="./"><img src="img/logo.png" width="326" height="72" alt="RawView"></a>
+  <nav>
+    <a href="#download">Download</a>
+    <a href="https://github.com/RawViewORG/RawView/blob/master/CHANGELOG.md">Changelog</a>
+    <a href="https://github.com/RawViewORG/RawView">GitHub</a>
+    <a href="https://discord.gg/aHRjNzhNgk">Discord</a>
+  </nav>
 </header>
 
-<main>
+<main class="page">
 
-<section class="hero">
-  <pre class="hexwall" aria-hidden="true">00000000  4d 5a 90 00 03 00 00 00 04 00 00 00 ff ff 00 00  MZ..............
-00000010  b8 00 00 00 00 00 00 00 40 00 00 00 00 00 00 00  ........@.......
-00000020  00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  ................
-00000030  00 00 00 00 00 00 00 00 00 00 00 00 80 00 00 00  ................
-00000040  0e 1f ba 0e 00 b4 09 cd 21 b8 01 4c cd 21 54 68  ........!..L.!Th
-00000050  69 73 20 70 72 6f 67 72 61 6d 20 63 61 6e 6e 6f  is program canno
-00000060  74 20 62 65 20 72 75 6e 20 69 6e 20 44 4f 53 20  t be run in DOS
-00000070  6d 6f 64 65 2e 0d 0d 0a 24 00 00 00 00 00 00 00  mode....$.......
-00000080  50 45 00 00 64 86 0c 00 8a e2 27 6b 00 00 00 00  PE..d.....'k....
-00000090  00 00 00 00 f0 00 2e 02 0b 02 02 29 00 48 74 00  ...........).Ht.
-000000a0  00 cc 94 00 00 10 00 00 10 14 00 00 00 10 00 00  ................
-000000b0  00 00 00 40 01 00 00 00 00 10 00 00 00 02 00 00  ...@............</pre>
-  <div class="wrap hero-grid">
-    <div class="hero-copy">
-      <p class="eyebrow"><span class="dot"></span>Version 1.4.2 <span class="sep">/</span> Ghidra 12.2 inside</p>
-      <h1>See what a binary <em>really</em> does.</h1>
-      <p class="lede">RawView is a free desktop app for reverse engineering. It runs Ghidra's analysis and
-        decompiler underneath, puts everything in one fast window, and can let an AI work through the
-        binary with you.</p>
-      <div class="cta">
-        <a class="btn primary" href="#download">Download 1.4.2</a>
-        <a class="btn ghost" href="https://github.com/RawViewORG/RawView">Source on GitHub</a>
-      </div>
-      <p class="fine">Windows, macOS and Linux. Free software under the GPL v3.</p>
-    </div>
-  </div>
-  <figure class="wrap shot hero-shot">
-    <div class="chrome"><span></span><span></span><span></span><b>regedit.exe</b> <i>RenameValue @ 140007e70</i></div>
-    <img src="img/hero.webp" width="1473" height="745" alt="RawView with Wine's regedit.exe open: the function list on the left and the decompiled RenameValue function, which calls RegOpenKeyExW, RegQueryValueExW and RegSetValueExW.">
-  </figure>
-</section>
+<p class="intro">RawView is a desktop app for reverse engineering, built on Ghidra. Ghidra does the
+  analysis and decompiling in the background, and RawView shows the results in one window with the
+  decompiler, disassembly, hex view, xrefs and strings docked side by side. It also has a triage tab
+  for a first look at a sample, and an optional AI agent that can work through the binary with you.</p>
+<p>Free and open source under the GPL v3. Runs on Windows, macOS and Linux.</p>
 
-<section class="listing" aria-labelledby="new">
-  <div class="wrap">
-    <h2 id="new" class="label"><span class="addr">00401000</span> new_in_1_4_2:</h2>
-    <ol class="asm">
-      <li><span class="addr">00401000</span><span class="op">triage</span><span class="arg">a first look at any sample, before analysis</span><span class="cmt">; hashes, sections, packers</span></li>
-      <li><span class="addr">00401004</span><span class="op">iocs</span><span class="arg">every URL, domain, IP and key in its strings</span><span class="cmt">; copy them defanged</span></li>
-      <li><span class="addr">00401008</span><span class="op">crypto</span><span class="arg">which ciphers and hashes it carries</span><span class="cmt">; AES, SHA-2, ChaCha20, RSA keys</span></li>
-      <li><span class="addr">0040100c</span><span class="op">ghidra</span><span class="arg">12.2, on Java 25, picked automatically</span><span class="cmt">; safer parsers</span></li>
-      <li><span class="addr">00401010</span><span class="op">model</span><span class="arg">Claude Fable 5.2 in the agent</span><span class="cmt">; and a clear answer when it declines</span></li>
-      <li><span class="addr">00401014</span><span class="op">fix</span><span class="arg">no frozen window while Ghidra analyzes</span><span class="cmt">; plus a long list of others</span></li>
-    </ol>
-    <p class="after"><a href="https://github.com/RawViewORG/RawView/blob/master/CHANGELOG.md">Read the full changelog</a></p>
-  </div>
-</section>
+<p class="get">
+  <a class="button" href="#download">Download RawView 1.4.2</a>
+  <span class="meta">December 20, 2026 &middot; Ghidra 12.2 &middot;
+    <a href="https://github.com/RawViewORG/RawView">source code</a></span>
+</p>
 
-<section id="triage" class="block">
-  <div class="wrap">
-    <p class="kicker">Triage</p>
-    <h2>Know what you're holding before you dig in.</h2>
-    <p class="intro">Open a sample and the Triage tab reads the file straight from disk, so it works before
-      analysis has even started. Every address in it is a link into the listing.</p>
+<figure class="shot">
+  <img src="img/hero.webp" width="1473" height="745" alt="RawView with Wine's regedit.exe open: the function list on the left and the decompiled RenameValue function, which calls RegOpenKeyExW, RegQueryValueExW and RegSetValueExW.">
+  <figcaption>Wine's <code>regedit.exe</code>, with <code>RenameValue</code> decompiled. It calls
+    RegOpenKeyExW, RegQueryValueExW and RegSetValueExW.</figcaption>
+</figure>
 
-    <div class="tabs">
-      <input type="radio" name="t" id="t1" checked>
-      <input type="radio" name="t" id="t2">
-      <input type="radio" name="t" id="t3">
-      <div class="tab-labels" role="tablist">
-        <label for="t1">Overview</label>
-        <label for="t2">IOCs</label>
-        <label for="t3">Crypto</label>
-      </div>
-      <div class="panes">
-        <figure class="pane p1">
-          <img src="img/triage-overview-pe.webp" width="1160" height="587" loading="lazy" alt="Triage overview of a Windows program: format, size, MD5, SHA-1, SHA-256, entropy, imphash, build time, imports, entry point and a table of sections with entropy and permissions.">
-          <figcaption>MD5, SHA-1 and SHA-256, imphash and Rich header hash, per-section entropy and
-            permissions, the overlay, what the imports say it can do, and hints when it looks packed:
-            packer section names, high-entropy code, writable and executable sections.</figcaption>
-        </figure>
-        <figure class="pane p2">
-          <img src="img/triage-iocs.webp" width="1160" height="587" loading="lazy" alt="The IOCs page listing URLs, domains, a registry Run key and a named pipe, each with a count, program address and file offset.">
-          <figcaption>URLs, domains, IP addresses, emails, registry keys, paths, named pipes, Bitcoin,
-            Ethereum and Monero addresses, user agents and Telegram bot tokens, from ASCII and UTF-16
-            strings. Checksums are verified and certificate noise is hidden. <b>Copy defanged</b> gives you
-            <code>hxxps://evil[.]example</code> for a report.</figcaption>
-        </figure>
-        <figure class="pane p3">
-          <img src="img/triage-crypto.webp" width="1160" height="587" loading="lazy" alt="The Crypto page listing CRC-32, ChaCha20, an elliptic curve prime, SHA-1, SHA-256, SHA-512 and FNV-1a hits with confidence, byte order, address and file offset.">
-          <figcaption>AES tables, SHA-1, SHA-2 and SHA-3, MD5, CRC-32, ChaCha20, Blowfish, DES, RC5, TEA,
-            FNV-1a API hashing, the secp256k1 and P-256 primes, RSA and PEM keys, and custom Base64
-            alphabets. Double-click a hit, follow its xrefs, and you are in the routine.</figcaption>
-        </figure>
-      </div>
-    </div>
-    <p class="note">The sample above is fasT, a BitTorrent client by the same author: its tracker hosts,
-      update checks and the crypto in its TLS library all show up.</p>
-  </div>
-</section>
+<h2 id="new">New in 1.4.2</h2>
+<ul>
+  <li>A Triage tab for a first look at a sample before analysis: hashes, sections, entropy, what the
+    imports suggest, and hints when it looks packed.</li>
+  <li>An IOCs page that pulls URLs, domains, IPs, registry keys and wallet addresses out of the
+    strings, and copies them defanged.</li>
+  <li>A Crypto page that spots AES, SHA-2, ChaCha20, RSA keys and more from the constants they leave
+    in the file.</li>
+  <li>Ghidra 12.2. It needs Java 25, and RawView finds a new enough one on its own or downloads it.</li>
+  <li>Claude Fable 5.2 in the agent, and a proper message when a model declines a request.</li>
+  <li>The window no longer freezes while Ghidra analyzes, along with a long list of smaller fixes.</li>
+</ul>
+<p>Everything else is in the <a href="https://github.com/RawViewORG/RawView/blob/master/CHANGELOG.md">changelog</a>.</p>
 
-<section id="agent" class="block alt">
-  <div class="wrap">
-    <p class="kicker">Agent</p>
-    <h2>Ask the binary questions.</h2>
-    <p class="intro">The agent uses the same tools you do: it decompiles, follows xrefs, reads strings,
-      renames what it figures out and leaves comments, all in the window in front of you. Or turn it off;
-      RawView is a complete tool without it.</p>
-    <div class="two">
-      <article class="card">
-        <h3>In the app</h3>
-        <p>Pick a model in Settings and chat in the Agent dock.</p>
-        <ul class="ticks">
-          <li><b>Claude Code</b>, on your subscription, with no API key</li>
-          <li><b>Anthropic</b> API, including Claude Fable 5.2</li>
-          <li><b>OpenAI</b>, <b>Gemini</b> and <b>OpenRouter</b></li>
-          <li>Local models through <b>Ollama</b>, <b>LM Studio</b>, <b>llama.cpp</b> or <b>vLLM</b></li>
-        </ul>
-      </article>
-      <article class="card">
-        <h3>From Claude Code</h3>
-        <p>Let Claude Code, Claude Desktop or any MCP client drive the RawView window you have open.</p>
-<pre class="term"><span class="ps">$</span> claude mcp add rawview -- rawview-mcp</pre>
-        <p class="small">59 tools: decompile, disassemble, xrefs, call graph, search, triage, IOCs,
-          crypto, patching, diff, renaming and retyping. It listens on loopback only, needs a token from
-          a file only you can read, and is off until you turn it on.</p>
-      </article>
-    </div>
-  </div>
-</section>
+<h2 id="triage">Triage</h2>
+<p>Open a sample and the Triage tab reads it straight from disk, so it's ready before Ghidra has
+  finished analysis, or even started it. Addresses in it are links into the listing.</p>
 
-<section id="features" class="block">
-  <div class="wrap">
-    <p class="kicker">Everything else</p>
-    <h2>Ghidra's engine, without the Swing.</h2>
-    <div class="grid">
-      <div class="feat"><h3>Decompiler and listing</h3><p>C-like pseudocode next to disassembly and a hex view that follows along.</p></div>
-      <div class="feat"><h3>Every cross-reference</h3><p>Xrefs, strings, imports, exports and symbols, each one click from the code.</p></div>
-      <div class="feat"><h3>Graphs</h3><p>A control flow graph for each function, and callers and callees as trees you open one branch at a time.</p></div>
-      <div class="feat"><h3>Patching</h3><p>Edit bytes or assemble instructions, then export the patched file.</p></div>
-      <div class="feat"><h3>Search everywhere</h3><p>Functions, symbols, strings, imports, exports and data from one search box. The agent can also hunt byte patterns with wildcards like <code>83 E? 07</code>.</p></div>
-      <div class="feat"><h3>Diff two binaries</h3><p>Function by function: what changed between two builds of the same program.</p></div>
-      <div class="feat"><h3>Raw dumps</h3><p>Load memory dumps, firmware and shellcode as raw bytes at a base address you choose.</p></div>
-      <div class="feat"><h3>Notes and sessions</h3><p>Markdown notes per project, and archives that carry a whole analysis to another machine.</p></div>
-    </div>
-  </div>
-</section>
+<h3>Overview</h3>
+<figure class="shot">
+  <img src="img/triage-overview-pe.webp" width="1160" height="587" loading="lazy" alt="Triage overview of a Windows program: format, size, MD5, SHA-1, SHA-256, entropy, imphash, build time, imports, entry point and a table of sections with entropy and permissions.">
+</figure>
+<p>MD5, SHA-1 and SHA-256 to look the sample up, and for PE files the imphash and Rich header hash to
+  find its relatives. Then every section with its entropy and permissions, the overlay, what the
+  imports say it can do, and hints when the entry point looks like a packer stub: packer section
+  names, high-entropy code, sections that are both writable and executable.</p>
 
-<section class="block safe">
-  <div class="wrap safe-grid">
-    <div>
-      <p class="kicker">Safety</p>
-      <h2>Made for files that fight back.</h2>
-    </div>
-    <ul class="ticks big">
-      <li><b>Sandboxed engine on Linux.</b> With bubblewrap installed, Ghidra's parsers and decompiler run
-        in a sandbox that can't read your home folder, so a bug in a file parser can't reach your SSH keys,
-        wallets or browser.</li>
-      <li><b>Current Ghidra.</b> 12.2 maps hostile PE and ELF files the way Windows and Linux would run them,
-        and stops a decompile that only finds bad data.</li>
-      <li><b>Never frozen.</b> While a big analysis runs, the window and the agent say what Ghidra is busy
-        with instead of hanging.</li>
-      <li>For truly hostile samples, a dedicated analysis VM is still the right call.</li>
-    </ul>
-  </div>
-</section>
+<h3>IOCs</h3>
+<figure class="shot">
+  <img src="img/triage-iocs.webp" width="1160" height="587" loading="lazy" alt="The IOCs page listing URLs, domains, a registry Run key and a named pipe, each with a count, program address and file offset.">
+</figure>
+<p>URLs, domains, IP addresses, emails, registry keys, paths, named pipes, Bitcoin, Ethereum and
+  Monero addresses, user agents and Telegram bot tokens, from both ASCII and UTF-16 strings. Bitcoin
+  checksums are verified, and certificate and schema hosts are hidden unless you ask for them.
+  <b>Copy defanged</b> gives you <code>hxxps://evil[.]example</code> for a report.</p>
 
-<section id="download" class="block alt">
-  <div class="wrap">
-    <p class="kicker">Download</p>
-    <h2>RawView 1.4.2</h2>
-    <div class="dl">
-      <a class="dlc" href="https://github.com/RawViewORG/RawView/releases/download/v1.4.2/RawView-1.4.2.msi">
-        <span class="os">Windows</span><span class="file">RawView-1.4.2.msi</span><span class="size">271 MB</span></a>
-      <a class="dlc" href="https://github.com/RawViewORG/RawView/releases/download/v1.4.2/RawView-1.4.2-arm64.dmg">
-        <span class="os">macOS, Apple Silicon</span><span class="file">RawView-1.4.2-arm64.dmg</span><span class="size">308 MB</span></a>
-      <a class="dlc" href="https://github.com/RawViewORG/RawView/releases/download/v1.4.2/RawView-1.4.2-x86_64.dmg">
-        <span class="os">macOS, Intel</span><span class="file">RawView-1.4.2-x86_64.dmg</span><span class="size">323 MB</span></a>
-      <a class="dlc" href="https://github.com/RawViewORG/RawView/releases/download/v1.4.2/rawview_1.4.2_amd64.deb">
-        <span class="os">Ubuntu, Debian</span><span class="file">rawview_1.4.2_amd64.deb</span><span class="size">240 MB</span></a>
-      <a class="dlc" href="https://github.com/RawViewORG/RawView/releases/download/v1.4.2/rawview-1.4.2-2.x86_64.rpm">
-        <span class="os">Fedora, openSUSE</span><span class="file">rawview-1.4.2-2.x86_64.rpm</span><span class="size">312 MB</span></a>
-      <a class="dlc" href="https://github.com/RawViewORG/RawView/releases/download/v1.4.2/RawView-1.4.2-x86_64.AppImage">
-        <span class="os">Any Linux</span><span class="file">RawView-1.4.2-x86_64.AppImage</span><span class="size">271 MB</span></a>
-    </div>
-    <div class="dl-notes">
-      <p><b>Ghidra isn't bundled.</b> On first start RawView offers to download the official Ghidra 12.2
-        release and a Java 25 runtime (Eclipse Temurin), or you can point it at your own install.</p>
-      <p><b>macOS:</b> the app isn't notarized. The first time, right-click it and choose Open.</p>
-      <p>Needs Windows 10 or 11, macOS 13 or newer, or a 64-bit Linux desktop.
-        <a href="https://github.com/RawViewORG/RawView#build-from-source">Build from source</a> ·
-        <a href="https://github.com/RawViewORG/RawView/releases">All releases</a></p>
-    </div>
-  </div>
-</section>
+<h3>Crypto</h3>
+<figure class="shot">
+  <img src="img/triage-crypto.webp" width="1160" height="587" loading="lazy" alt="The Crypto page listing CRC-32, ChaCha20, an elliptic curve prime, SHA-1, SHA-256, SHA-512 and FNV-1a hits with confidence, byte order, address and file offset.">
+</figure>
+<p>AES tables, SHA-1, SHA-2 and SHA-3, MD5, CRC-32, ChaCha20, Blowfish, DES, RC5, TEA, FNV-1a API
+  hashing, the secp256k1 and P-256 primes, RSA and PEM keys, and custom Base64 alphabets.
+  Double-click a hit and follow its xrefs to get to the routine that uses it.</p>
+
+<p class="aside">The sample in these screenshots is fasT, a BitTorrent client I also wrote. Its
+  tracker hosts, update checks and the crypto in its TLS library all show up.</p>
+
+<h2 id="agent">The agent</h2>
+<p>The agent works with the same tools you have: it decompiles, follows xrefs, reads strings, and
+  renames and comments what it figures out, in the window you're looking at. It's optional, and
+  nothing else in RawView depends on it.</p>
+<p>Pick a provider in Settings and chat in the Agent dock:</p>
+<ul>
+  <li>Claude Code, on your Claude subscription, with no API key</li>
+  <li>The Anthropic API, including Claude Fable 5.2</li>
+  <li>OpenAI, Gemini or OpenRouter</li>
+  <li>A local model through Ollama, LM Studio, llama.cpp or vLLM</li>
+</ul>
+
+<h3>From Claude Code or another MCP client</h3>
+<p>It also works the other way round: Claude Code, Claude Desktop or any MCP client can drive the
+  RawView window you have open. Turn it on in Settings, then register it once:</p>
+<pre><code>claude mcp add rawview -- rawview-mcp</code></pre>
+<p>That gives the client 59 tools: decompiling, disassembly, xrefs, the call graph, search, triage,
+  IOCs, crypto, patching, diffing, renaming and retyping. The endpoint only listens on loopback, needs
+  a token from a file only your user can read, and stays off until you enable it.</p>
+
+<h2 id="features">Everything else</h2>
+<dl class="features">
+  <dt>Decompiler and listing</dt>
+  <dd>C-like pseudocode next to the disassembly, with a hex view that follows the cursor.</dd>
+  <dt>Cross-references</dt>
+  <dd>Xrefs, strings, imports, exports and symbols, each one click from the code.</dd>
+  <dt>Graphs</dt>
+  <dd>A control flow graph for each function, and callers and callees as trees you open one branch at a time.</dd>
+  <dt>Patching</dt>
+  <dd>Edit bytes or assemble instructions, then export the patched file.</dd>
+  <dt>Search</dt>
+  <dd>Functions, symbols, strings, imports, exports and data from one search box. The agent can also
+    search for byte patterns with wildcards, like <code>83 E? 07</code>.</dd>
+  <dt>Diff</dt>
+  <dd>Compare two builds of the same program function by function.</dd>
+  <dt>Raw files</dt>
+  <dd>Load memory dumps, firmware and shellcode as raw bytes at a base address you choose.</dd>
+  <dt>Notes and sessions</dt>
+  <dd>Markdown notes for each project, and session archives that move a whole analysis to another machine.</dd>
+</dl>
+
+<h2 id="safety">Hostile files</h2>
+<p>On Linux, if bubblewrap is installed, Ghidra's parsers and decompiler run in a sandbox that can't
+  read your home folder, so a file built to exploit a parser bug can't get at your SSH keys, wallets
+  or browser profile. On Windows and macOS Ghidra runs without a sandbox.</p>
+<p>Ghidra 12.2 also maps hostile PE and ELF files the way Windows and Linux would load them, and
+  gives up on a decompile that only finds bad data. During a long analysis the window and the agent
+  show what Ghidra is working on instead of hanging.</p>
+<p>It's still no substitute for an analysis VM, so open live malware inside one.</p>
+
+<h2 id="download">Download</h2>
+<p>RawView 1.4.2, released December 20, 2026.</p>
+<table class="downloads">
+  <thead><tr><th>System</th><th>File</th><th>Size</th></tr></thead>
+  <tbody>
+    <tr><td>Windows</td><td><a href="https://github.com/RawViewORG/RawView/releases/download/v1.4.2/RawView-1.4.2.msi">RawView-1.4.2.msi</a></td><td>271 MB</td></tr>
+    <tr><td>macOS, Apple Silicon</td><td><a href="https://github.com/RawViewORG/RawView/releases/download/v1.4.2/RawView-1.4.2-arm64.dmg">RawView-1.4.2-arm64.dmg</a></td><td>308 MB</td></tr>
+    <tr><td>macOS, Intel</td><td><a href="https://github.com/RawViewORG/RawView/releases/download/v1.4.2/RawView-1.4.2-x86_64.dmg">RawView-1.4.2-x86_64.dmg</a></td><td>323 MB</td></tr>
+    <tr><td>Ubuntu, Debian</td><td><a href="https://github.com/RawViewORG/RawView/releases/download/v1.4.2/rawview_1.4.2_amd64.deb">rawview_1.4.2_amd64.deb</a></td><td>240 MB</td></tr>
+    <tr><td>Fedora, openSUSE</td><td><a href="https://github.com/RawViewORG/RawView/releases/download/v1.4.2/rawview-1.4.2-2.x86_64.rpm">rawview-1.4.2-2.x86_64.rpm</a></td><td>312 MB</td></tr>
+    <tr><td>Other Linux</td><td><a href="https://github.com/RawViewORG/RawView/releases/download/v1.4.2/RawView-1.4.2-x86_64.AppImage">RawView-1.4.2-x86_64.AppImage</a></td><td>271 MB</td></tr>
+  </tbody>
+</table>
+<p>Ghidra isn't included. The first time you start RawView it offers to download the official
+  Ghidra 12.2 release and a Java 25 runtime (Eclipse Temurin), or you can point it at a Ghidra you
+  already have.</p>
+<p>The macOS app isn't notarized, so the first time you open it, right-click it and choose Open.</p>
+<p>You need Windows 10 or 11, macOS 13 or newer, or 64-bit Linux. Older versions are on the
+  <a href="https://github.com/RawViewORG/RawView/releases">releases page</a>, and the README explains
+  how to <a href="https://github.com/RawViewORG/RawView#build-from-source">build from source</a>.
+  If something doesn't work, <a href="https://github.com/RawViewORG/RawView/issues">open an issue</a>
+  or ask on <a href="https://discord.gg/aHRjNzhNgk">Discord</a>.</p>
 
 </main>
 
-<footer>
-  <div class="wrap foot">
-    <span class="brand small"><img src="img/eye.png" alt="" width="34" height="20">RawView</span>
-    <span>Made by <b>codeminute</b>.</span>
-    <span class="links">
-      <a href="https://github.com/RawViewORG/RawView">GitHub</a>
-      <a href="https://github.com/RawViewORG/RawView/blob/master/CHANGELOG.md">Changelog</a>
-      <a href="https://discord.gg/aHRjNzhNgk">Discord</a>
-      <a href="https://github.com/codeminute-the-dev/RawOS">RawOS</a>
-      <a href="https://github.com/RawViewORG/RawView/issues">Report a problem</a>
-    </span>
-  </div>
+<footer class="page">
+  <p>RawView is made by <a href="https://github.com/codeminute-the-dev">codeminute</a> and released
+    under the GPL v3. See also <a href="https://github.com/codeminute-the-dev/RawOS">RawOS</a>, a Linux
+    distro for malware analysis built around it.</p>
 </footer>
 
 </body>
