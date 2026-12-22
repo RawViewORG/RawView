@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>RawView: reverse engineering with Ghidra inside</title>
 <meta name="description" content="RawView is a free desktop app for reverse engineering, built on Ghidra. Decompiler, disassembly, hex, xrefs and a triage tab in one window, for Windows, macOS and Linux.">
-<meta property="og:title" content="RawView 1.4.2">
+<meta property="og:title" content="RawView 1.4.3">
 <meta property="og:description" content="A free desktop app for reverse engineering, built on Ghidra 12.2. Windows, macOS and Linux.">
 <meta property="og:image" content="https://rawview.codeminute.dev/og.png">
 <meta property="og:url" content="https://rawview.codeminute.dev/">
@@ -36,8 +36,8 @@
 <p>Free and open source under the GPL v3. Runs on Windows, macOS and Linux.</p>
 
 <p class="get">
-  <a class="button" href="#download">Download RawView 1.4.2</a>
-  <span class="meta">December 20, 2026 &middot; Ghidra 12.2 &middot;
+  <a class="button" href="#download">Download RawView 1.4.3</a>
+  <span class="meta">December 22, 2026 &middot; Ghidra 12.2 &middot;
     <a href="https://github.com/RawViewORG/RawView">source code</a></span>
 </p>
 
@@ -47,18 +47,16 @@
     RegOpenKeyExW, RegQueryValueExW and RegSetValueExW.</figcaption>
 </figure>
 
-<h2 id="new">New in 1.4.2</h2>
+<h2 id="new">New in 1.4.3</h2>
 <ul>
-  <li>A Triage tab for a first look at a sample before analysis: hashes, sections, entropy, what the
-    imports suggest, and hints when it looks packed.</li>
-  <li>An IOCs page that pulls URLs, domains, IPs, registry keys and wallet addresses out of the
-    strings, and copies them defanged.</li>
-  <li>A Crypto page that spots AES, SHA-2, ChaCha20, RSA keys and more from the constants they leave
-    in the file.</li>
-  <li>Ghidra 12.2. It needs Java 25, and RawView finds a new enough one on its own or downloads it.</li>
-  <li>Claude Fable 5.2 in the agent, and a proper message when a model declines a request.</li>
-  <li>The window no longer freezes while Ghidra analyzes, along with a long list of smaller fixes.</li>
+  <li>Claude Opus 5.6 and Sonnet 5.6 in the agent. Opus 5.6 is the new default on the Anthropic API.</li>
+  <li>With Claude Code, you pick the model from a list and set the effort in Settings. Changes count
+    from your next message, without a restart.</li>
+  <li>The Agent dock shows which model Claude Code is running.</li>
+  <li>Long agent turns with thinking on have more room before they're cut off.</li>
 </ul>
+<p>1.4.2, two days earlier, was the bigger update: the Triage tab with its IOCs and Crypto pages,
+  and Ghidra 12.2.</p>
 <p>Everything else is in the <a href="https://github.com/RawViewORG/RawView/blob/master/CHANGELOG.md">changelog</a>.</p>
 
 <h2 id="triage">Triage</h2>
@@ -101,7 +99,7 @@
 <p>Pick a provider in Settings and chat in the Agent dock:</p>
 <ul>
   <li>Claude Code, on your Claude subscription, with no API key</li>
-  <li>The Anthropic API, including Claude Fable 5.2</li>
+  <li>The Anthropic API, including Claude Opus 5.6, Sonnet 5.6 and Fable 5.2</li>
   <li>OpenAI, Gemini or OpenRouter</li>
   <li>A local model through Ollama, LM Studio, llama.cpp or vLLM</li>
 </ul>
@@ -145,16 +143,16 @@
 <p>It's still no substitute for an analysis VM, so open live malware inside one.</p>
 
 <h2 id="download">Download</h2>
-<p>RawView 1.4.2, released December 20, 2026.</p>
+<p>RawView 1.4.3, released December 22, 2026.</p>
 <table class="downloads">
   <thead><tr><th>System</th><th>File</th><th>Size</th></tr></thead>
   <tbody>
-    <tr><td>Windows</td><td><a href="https://github.com/RawViewORG/RawView/releases/download/v1.4.2/RawView-1.4.2.msi">RawView-1.4.2.msi</a></td><td>271 MB</td></tr>
-    <tr><td>macOS, Apple Silicon</td><td><a href="https://github.com/RawViewORG/RawView/releases/download/v1.4.2/RawView-1.4.2-arm64.dmg">RawView-1.4.2-arm64.dmg</a></td><td>308 MB</td></tr>
-    <tr><td>macOS, Intel</td><td><a href="https://github.com/RawViewORG/RawView/releases/download/v1.4.2/RawView-1.4.2-x86_64.dmg">RawView-1.4.2-x86_64.dmg</a></td><td>323 MB</td></tr>
-    <tr><td>Ubuntu, Debian</td><td><a href="https://github.com/RawViewORG/RawView/releases/download/v1.4.2/rawview_1.4.2_amd64.deb">rawview_1.4.2_amd64.deb</a></td><td>240 MB</td></tr>
-    <tr><td>Fedora, openSUSE</td><td><a href="https://github.com/RawViewORG/RawView/releases/download/v1.4.2/rawview-1.4.2-2.x86_64.rpm">rawview-1.4.2-2.x86_64.rpm</a></td><td>312 MB</td></tr>
-    <tr><td>Other Linux</td><td><a href="https://github.com/RawViewORG/RawView/releases/download/v1.4.2/RawView-1.4.2-x86_64.AppImage">RawView-1.4.2-x86_64.AppImage</a></td><td>271 MB</td></tr>
+    <tr><td>Windows</td><td><a href="https://github.com/RawViewORG/RawView/releases/download/v1.4.3/RawView-1.4.3.msi">RawView-1.4.3.msi</a></td><td>271 MB</td></tr>
+    <tr><td>macOS, Apple Silicon</td><td><a href="https://github.com/RawViewORG/RawView/releases/download/v1.4.3/RawView-1.4.3-arm64.dmg">RawView-1.4.3-arm64.dmg</a></td><td>309 MB</td></tr>
+    <tr><td>macOS, Intel</td><td><a href="https://github.com/RawViewORG/RawView/releases/download/v1.4.3/RawView-1.4.3-x86_64.dmg">RawView-1.4.3-x86_64.dmg</a></td><td>322 MB</td></tr>
+    <tr><td>Ubuntu, Debian</td><td><a href="https://github.com/RawViewORG/RawView/releases/download/v1.4.3/rawview_1.4.3_amd64.deb">rawview_1.4.3_amd64.deb</a></td><td>240 MB</td></tr>
+    <tr><td>Fedora, openSUSE</td><td><a href="https://github.com/RawViewORG/RawView/releases/download/v1.4.3/rawview-1.4.3-2.x86_64.rpm">rawview-1.4.3-2.x86_64.rpm</a></td><td>312 MB</td></tr>
+    <tr><td>Other Linux</td><td><a href="https://github.com/RawViewORG/RawView/releases/download/v1.4.3/RawView-1.4.3-x86_64.AppImage">RawView-1.4.3-x86_64.AppImage</a></td><td>271 MB</td></tr>
   </tbody>
 </table>
 <p>Ghidra isn't included. The first time you start RawView it offers to download the official
