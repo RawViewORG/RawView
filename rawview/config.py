@@ -71,7 +71,7 @@ class Settings(BaseSettings):
     )
 
     anthropic_api_key: str = Field(default="", validation_alias="ANTHROPIC_API_KEY")
-    anthropic_model: str = Field(default="claude-opus-5-5", validation_alias="ANTHROPIC_MODEL")
+    anthropic_model: str = Field(default="claude-opus-5-6", validation_alias="ANTHROPIC_MODEL")
 
     # Which backend the agent talks to. "anthropic" keeps the fields above, so existing
     # installs and rawview.env files are unaffected. Every other preset is served by the
@@ -163,6 +163,8 @@ class Settings(BaseSettings):
     claude_code_path: str = Field(default="", validation_alias="CLAUDE_CODE_PATH")
     # Blank lets Claude Code use its own default model; set e.g. "opus" or "sonnet" to pin one.
     claude_code_model: str = Field(default="", validation_alias="CLAUDE_CODE_MODEL")
+    # low, medium, high, xhigh or max; blank leaves Claude Code's own effort setting alone.
+    claude_code_effort: str = Field(default="", validation_alias="CLAUDE_CODE_EFFORT")
     rawview_mcp_enabled: bool = Field(default=False, validation_alias="RAWVIEW_MCP_ENABLED")
     # 0 asks the OS for a free port, which is written to mcp.json for the client to find.
     rawview_mcp_port: int = Field(default=0, validation_alias="RAWVIEW_MCP_PORT")

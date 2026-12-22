@@ -885,10 +885,15 @@ class RawViewQtController(QObject):
             if self._claude_session is None:
                 self._claude_session = ClaudeCodeSession(
                     claude_path=claude_path,
-                    model=self.settings.claude_code_model,
                     mcp_command=rawview_mcp_command(),
                 )
             session = self._claude_session
+            # Every turn, so a change in Settings counts from the next message on.
+            session.configure(
+                claude_path=claude_path,
+                model=self.settings.claude_code_model,
+                effort=self.settings.claude_code_effort,
+            )
             if first_turn and text.strip():
                 # No Haiku title call on this backend; derive a short one from the first prompt.
                 title = " ".join(text.strip().split())[:48]

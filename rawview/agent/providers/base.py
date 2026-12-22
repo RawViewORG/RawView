@@ -53,13 +53,13 @@ class TurnResult:
     """One assistant turn, normalized.
 
     ``assistant_blocks`` is what gets appended to the transcript, in canonical block
-    form. ``thinking_blocks`` is kept separate because Anthropic requires signed
-    thinking blocks to precede ``tool_use`` when a turn is continued with tool
-    results; other providers simply leave it empty.
+    form. ``blocks_with_thinking`` is the same turn with Anthropic's signed thinking
+    blocks where the model put them, needed when it continues with tool results;
+    other providers, and turns without thinking, leave it empty.
     """
 
     assistant_blocks: list[dict[str, Any]] = field(default_factory=list)
-    thinking_blocks: list[dict[str, Any]] = field(default_factory=list)
+    blocks_with_thinking: list[dict[str, Any]] = field(default_factory=list)
     tool_calls: list[ToolCall] = field(default_factory=list)
     stop_reason: str = "end_turn"
     streamed: bool = False

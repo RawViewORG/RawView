@@ -2066,6 +2066,10 @@ class MainWindow(QMainWindow):
         if kind == "agent_generating":
             self._set_agent_generating(bool(data.get("active")))
             return
+        if kind == "agent_model":
+            # What Claude Code really runs, which its own default otherwise leaves unsaid.
+            self._agent_provider_chip.setText(f"Claude Code · {data.get('model', '')}")
+            return
         if kind == "chat_title":
             title = str(data.get("title", ""))
             if title:

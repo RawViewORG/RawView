@@ -94,10 +94,12 @@ class ClaudeCodeSession:
         *,
         claude_path: str,
         model: str = "",
+        effort: str = "",
         mcp_command: list[str] | None = None,
     ) -> None:
         self._claude = claude_path
         self._model = (model or "").strip()
+        self._effort = (effort or "").strip()
         self._mcp_command = mcp_command or []
         self._session_id: str | None = None
         self._proc: subprocess.Popen[str] | None = None
@@ -111,6 +113,12 @@ class ClaudeCodeSession:
     @property
     def model(self) -> str:
         return self._model or "claude (subscription default)"
+
+    def configure(self, *, claude_path: str, model: str = "", effort: str = "") -> None:
+        """Take the current settings for the next turn; the conversation carries on."""
+        self._claude = claude_path
+        self._model = (model or "").strip()
+        self._effort = (effort or "").strip()
 
     def reset(self) -> None:
         """Forget the conversation so the next turn starts a fresh Claude Code session."""
@@ -229,6 +237,8 @@ class ClaudeCodeSession:
         ]
         if self._model:
             argv += ["--model", self._model]
+        if self._effort:
+            argv += ["--effort", self._effort]
         if self._mcp_command:
             argv += ["--mcp-config", self._mcp_config_file(), "--strict-mcp-config"]
         if self._session_id:
@@ -258,6 +268,8 @@ class ClaudeCodeSession:
 
         if etype == "system" and event.get("subtype") == "init":
             self._session_id = event.get("session_id") or self._session_id
+            if event.get("model"):
+                emit("agent_model", {"model": str(event["model"])})
             servers = event.get("mcp_servers") or []
             connected = any(
                 str(s.get("name")) == _MCP_SERVER_NAME and str(s.get("status")) == "connected"

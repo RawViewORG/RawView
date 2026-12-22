@@ -72,7 +72,7 @@ PRESETS: tuple[ProviderPreset, ...] = (
         kind="anthropic",
         base_url="",
         requires_key=True,
-        suggested_model="claude-opus-5",
+        suggested_model="claude-opus-5-6",
         hint="Claude through the Anthropic API, with thinking and effort control. Needs an API key.",
     ),
     ProviderPreset(

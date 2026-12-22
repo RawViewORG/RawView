@@ -69,6 +69,8 @@ from rawview.qt_ui.themes import (
 )
 
 _KNOWN_MODELS = (
+    "claude-opus-5-6",
+    "claude-sonnet-5-6",
     "claude-opus-5-5",
     "claude-sonnet-5-5",
     "claude-haiku-5-5",
@@ -83,6 +85,28 @@ _KNOWN_MODELS = (
     "claude-haiku-4-5",
     "claude-haiku-4-5-20251001",
     "claude-fable-5",
+)
+
+# For the Claude Code backend: aliases follow the newest model of that name.
+_CLAUDE_CODE_MODELS = (
+    "",
+    "opus",
+    "sonnet",
+    "haiku",
+    "claude-opus-5-6",
+    "claude-sonnet-5-6",
+    "claude-opus-5-5",
+    "claude-sonnet-5-5",
+    "claude-haiku-5-5",
+    "claude-fable-5-2",
+)
+
+_EFFORT_LEVELS = (
+    ("low", "Low (fastest)"),
+    ("medium", "Medium"),
+    ("high", "High"),
+    ("xhigh", "Extra high"),
+    ("max", "Max (slowest)"),
 )
 
 
@@ -224,8 +248,19 @@ class SettingsDialog(QDialog):
         self._provider_hint = _hint("")
         self._cc_path = QLineEdit()
         self._cc_path.setPlaceholderText("Found on PATH (leave empty)")
-        self._cc_model = QLineEdit()
-        self._cc_model.setPlaceholderText("Claude Code's default (leave empty), or opus / sonnet")
+        self._cc_model = QComboBox()
+        self._cc_model.setEditable(True)
+        self._cc_model.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        self._cc_model.addItems(list(_CLAUDE_CODE_MODELS))
+        self._cc_model.lineEdit().setPlaceholderText("Claude Code's default (leave empty)")
+        self._cc_model.setToolTip(
+            "opus, sonnet and haiku follow the newest model of that name. You can type any model ID."
+        )
+        self._cc_effort = QComboBox()
+        self._cc_effort.addItem("Claude Code's default", "")
+        for val, label in _EFFORT_LEVELS:
+            self._cc_effort.addItem(label, val)
+        self._cc_effort.setToolTip("How hard the model works on each step. Higher is slower and uses more of your plan.")
         self._cc_status = QLabel("")
         self._cc_status.setWordWrap(True)
         self._cc_status.setTextFormat(Qt.TextFormat.RichText)
@@ -262,13 +297,7 @@ class SettingsDialog(QDialog):
         self._think_budget.setRange(1024, 100_000)
         self._think_budget.setSingleStep(1024)
         self._effort_combo = QComboBox()
-        for val, label in [
-            ("low", "Low (fastest)"),
-            ("medium", "Medium"),
-            ("high", "High"),
-            ("xhigh", "Extra high"),
-            ("max", "Max (slowest)"),
-        ]:
+        for val, label in _EFFORT_LEVELS:
             self._effort_combo.addItem(label, val)
         self._effort_combo.setToolTip("How hard the model works on each step. Higher is slower and costs more.")
         self._max_turns = QSpinBox()
@@ -287,6 +316,7 @@ class SettingsDialog(QDialog):
         agent.addRow("", self._provider_hint)
         agent.addRow("claude command", self._cc_path)
         agent.addRow("Model", self._cc_model)
+        agent.addRow("Effort", self._cc_effort)
         agent.addRow("", self._cc_status)
         agent.addRow("API key", self._api_key)
         agent.addRow("Model", self._model)
@@ -522,7 +552,8 @@ class SettingsDialog(QDialog):
         self._llm_tools.setChecked(bool(s.llm_supports_tools))
         self._model.setCurrentText(s.anthropic_model)
         self._cc_path.setText(s.claude_code_path)
-        self._cc_model.setText(s.claude_code_model)
+        self._cc_model.setCurrentText(s.claude_code_model)
+        self._cc_effort.setCurrentIndex(max(0, self._cc_effort.findData(s.claude_code_effort)))
         _spidx = self._search_provider.findData(s.search_provider or "auto")
         self._search_provider.setCurrentIndex(_spidx if _spidx >= 0 else 0)
         self._wormt_url.setText(s.wormt_api_url)
@@ -567,7 +598,7 @@ class SettingsDialog(QDialog):
         is_anthropic = preset.kind == "anthropic"
         is_openai = not is_anthropic and not is_cc
         self._set_rows(is_anthropic, self._api_key, self._model)
-        self._set_rows(is_cc, self._cc_path, self._cc_model, self._cc_status)
+        self._set_rows(is_cc, self._cc_path, self._cc_model, self._cc_effort, self._cc_status)
         self._set_rows(
             is_openai, self._llm_base_url, self._llm_key, self._llm_model_row, self._llm_max_tokens, self._llm_tools
         )
@@ -778,9 +809,10 @@ class SettingsDialog(QDialog):
             data["LLM_MAX_TOKENS"] = str(self._llm_max_tokens.value())
             data["LLM_SUPPORTS_TOOLS"] = "true" if self._llm_tools.isChecked() else "false"
             data["ANTHROPIC_API_KEY"] = self._api_key.text().strip()
-            data["ANTHROPIC_MODEL"] = self._model.currentText().strip() or "claude-opus-5-5"
+            data["ANTHROPIC_MODEL"] = self._model.currentText().strip() or "claude-opus-5-6"
             data["CLAUDE_CODE_PATH"] = self._cc_path.text().strip()
-            data["CLAUDE_CODE_MODEL"] = self._cc_model.text().strip()
+            data["CLAUDE_CODE_MODEL"] = self._cc_model.currentText().strip()
+            data["CLAUDE_CODE_EFFORT"] = str(self._cc_effort.currentData() or "")
             data["AGENT_MAX_TURNS"] = str(self._max_turns.value())
             data["AGENT_HISTORY_MESSAGES"] = str(self._hist.value())
             data["AGENT_TEMPERATURE"] = str(round(float(self._agent_temp.value()), 4))

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 # (prefix, max_output_tokens): first matching prefix wins; list is most-specific first.
 _CLAUDE_MODEL_PREFIX_MAX_OUTPUT: tuple[tuple[str, int], ...] = (
-    # Claude 5.5 / 5.1 / 5 / 4.8 / 4.7 / 4.6 (latest); 5.5 and 5.1 ids match the 5 prefixes
+    # Claude 5.x / 4.8 / 4.7 / 4.6 (latest); 5.1, 5.2, 5.5 and 5.6 ids match the 5 prefixes
     ("claude-fable-5", 128_000),
     ("claude-mythos-5", 128_000),
     ("claude-opus-5", 128_000),
@@ -94,6 +94,8 @@ _XHIGH_EFFORT_PREFIXES: tuple[str, ...] = (
 # Models that reject an explicit thinking={"type": "disabled"} outright (thinking is
 # always on) - the parameter must be omitted entirely instead.
 _NO_DISABLED_THINKING_PREFIXES: tuple[str, ...] = (
+    "claude-opus-5-6",
+    "claude-sonnet-5-6",
     "claude-opus-5-5",
     "claude-sonnet-5-5",
     "claude-fable",
@@ -117,8 +119,10 @@ _THINKING_ON_BY_DEFAULT_PREFIXES: tuple[str, ...] = (
 # Models whose thinking blocks are bound to the conversation prefix that produced them
 # ("preserved thinking"): replaying a block after an earlier message was dropped or
 # changed is an HTTP 400 for accounts created on or after 2026-08-31, and for every
-# account on Fable 5.2 and Mythos 5.2. Mythos 5.1 does not run this check.
+# account on Opus 5.6, Sonnet 5.6, Fable 5.2 and Mythos 5.2. Mythos 5.1 does not run this check.
 _HISTORY_BOUND_THINKING_PREFIXES: tuple[str, ...] = (
+    "claude-opus-5-6",
+    "claude-sonnet-5-6",
     "claude-opus-5-5",
     "claude-sonnet-5-5",
     "claude-haiku-5-5",
@@ -151,8 +155,8 @@ def model_uses_adaptive_thinking(model: str) -> bool:
 
 
 def model_rejects_disabled_thinking(model: str) -> bool:
-    """True when ``thinking={"type": "disabled"}`` is an HTTP 400 at any effort (Opus 5.5,
-    Sonnet 5.5, Fable/Mythos).
+    """True when ``thinking={"type": "disabled"}`` is an HTTP 400 at any effort (Opus and
+    Sonnet 5.5 and 5.6, Fable/Mythos).
 
     On these models thinking is always on; the parameter has to be omitted entirely.
     """
@@ -163,7 +167,7 @@ def model_rejects_disabled_thinking(model: str) -> bool:
 def model_caps_effort_when_thinking_disabled(model: str) -> bool:
     """True when disabling thinking is only valid at effort ``high`` or lower (Opus 5, Haiku 5.5)."""
     if model_rejects_disabled_thinking(model):
-        # Opus 5.5 matches the Opus 5 prefix but never sends "disabled" at all.
+        # Opus 5.5 and 5.6 match the Opus 5 prefix but never send "disabled" at all.
         return False
     m = _normalize_claude_model_id(model)
     return any(m.startswith(p) for p in _DISABLED_THINKING_EFFORT_CAPPED_PREFIXES)
@@ -180,9 +184,10 @@ def model_thinks_by_default(model: str) -> bool:
 
 
 def model_binds_thinking_to_history(model: str) -> bool:
-    """True when replayed thinking blocks must sit on an unchanged history (Opus 5.5,
-    Sonnet 5.5, Haiku 5.5, Fable 5.2 and 5.1, Mythos 5.2). A rolling window that drops old messages has to
-    drop the thinking blocks it kept as well."""
+    """True when replayed thinking blocks must sit on an unchanged history (Opus and
+    Sonnet 5.5 and 5.6, Haiku 5.5, Fable 5.2 and 5.1, Mythos 5.2). A rolling window that
+    drops old messages has to drop the thinking blocks it kept as well, and so does a change
+    to the system prompt or the tools."""
     m = _normalize_claude_model_id(model)
     return any(m.startswith(p) for p in _HISTORY_BOUND_THINKING_PREFIXES)
 

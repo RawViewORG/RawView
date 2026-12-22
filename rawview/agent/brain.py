@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import threading
@@ -314,6 +315,13 @@ __TOOL_PROTOCOL__
             {"type": "text", "text": system_text, "cache_control": {"type": "ephemeral"}}
         ]
 
+        # The pinned goal follows the batch queue, so the system prompt can change mid-chat.
+        self._memory.bind_context(
+            hashlib.sha256(
+                json.dumps([system_for_api, tools_cached], sort_keys=True, default=str).encode()
+            ).hexdigest()
+        )
+
         stall_nudges = 0
 
         for _ in range(self._max_turns):
@@ -393,10 +401,11 @@ __TOOL_PROTOCOL__
                     {"type": "tool_result", "tool_use_id": call.id, "content": output}
                 )
 
-            # Thinking blocks must precede tool_use in history when continuing with tool
-            # results (Anthropic requires signed thinking blocks for multi-turn continuity).
-            if tool_result_blocks and result.thinking_blocks:
-                blocks_out = result.thinking_blocks + blocks_out
+            # Anthropic wants signed thinking blocks back when a turn continues with tool
+            # results, in the order they came: newer models also think between text and tool
+            # calls, and a moved block no longer matches what was before it (HTTP 400).
+            if tool_result_blocks and result.blocks_with_thinking:
+                blocks_out = list(result.blocks_with_thinking)
 
             if blocks_out:
                 self._memory.add_assistant_blocks(blocks_out)

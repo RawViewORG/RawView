@@ -12,9 +12,11 @@ class ConversationMemory:
     max_messages: int = 24
     # Set for models that bind thinking blocks to the history before them (see
     # claude_model_limits.model_binds_thinking_to_history): once the window drops a
-    # message, every thinking block still held is invalid and would be an HTTP 400.
+    # message, every thinking block still held is invalid and would be an HTTP 400. The
+    # same goes for a changed system prompt or tool list, and for a reopened chat.
     strip_thinking_on_trim: bool = False
     _messages: deque[dict[str, Any]] = field(default_factory=deque)
+    _context_key: str | None = None
 
     def add_user(self, content: str | list) -> None:
         self._trim()
@@ -58,6 +60,16 @@ class ConversationMemory:
         self._trim()
         self._messages.append({"role": "user", "content": blocks})
 
+    def bind_context(self, key: str) -> None:
+        """Say which system prompt and tools the next request goes out with.
+
+        They are part of what a thinking block is bound to, so when they differ from the
+        ones the held blocks were made under, those blocks are dropped.
+        """
+        if self._context_key not in (None, key) and self.strip_thinking_on_trim:
+            self._strip_thinking()
+        self._context_key = key
+
     def for_api(self) -> list[dict[str, Any]]:
         self._trim()
         return list(self._messages)
@@ -85,6 +97,10 @@ class ConversationMemory:
                 continue
             self._messages.append({"role": role, "content": content})
         self._trim()
+        # A saved chat may come from another RawView version, model or API account, and its
+        # thinking blocks are only valid with the ones that made them.
+        if self.strip_thinking_on_trim:
+            self._strip_thinking()
 
     def _trim(self) -> None:
         trimmed = False

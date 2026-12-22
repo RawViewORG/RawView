@@ -49,6 +49,10 @@ _TOOL_PROTOCOL = """### Put yourself in the right mode
 - For tools with no parameters, **`input` must still be `{}`** (empty object). **`null`**, omitting `input`, or `[]` is wrong.
 - After the host runs tools, you receive a **`user`** message whose content includes **`tool_result`** blocks. Each `content` is a **string** (often JSON). Parse that string; that is the ground truth."""
 
+_THINKING_MAX_TOKENS = 64_000
+# The SDK refuses a non-streaming request that could run past ten minutes (about 21K tokens).
+_NON_STREAMING_MAX_TOKENS = 16_000
+
 _TITLE_PROMPT = (
     "Give a 3-5 word title for a conversation starting with this message. "
     "Reply with ONLY the title, no quotes or punctuation:\n\n"
@@ -136,6 +140,10 @@ class AnthropicProvider(LLMProvider):
 
     # ---------------------------------------------------------------- params
 
+    def _thinking_max_tokens(self) -> int:
+        """Room for thinking plus reply: the cap covers both, and a turn that hits it is cut off."""
+        return min(_THINKING_MAX_TOKENS, max_output_tokens_for_claude_model(self._model))
+
     def _build_params(
         self,
         *,
@@ -163,7 +171,11 @@ class AnthropicProvider(LLMProvider):
         if self._extended_thinking:
             if model_uses_adaptive_thinking(self._model):
                 params["thinking"] = {"type": "adaptive"}
-                params["max_tokens"] = 16000
+                if model_thinks_by_default(self._model):
+                    # These return empty thinking text unless asked, and on 5.5 and later that
+                    # includes the notes written between tool calls.
+                    params["thinking"]["display"] = "summarized"
+                params["max_tokens"] = self._thinking_max_tokens()
                 # Extended thinking wants temperature=1.0, but only send it on
                 # models that accept sampling params at all (else it 400s).
                 if "temperature" in params:
@@ -180,10 +192,10 @@ class AnthropicProvider(LLMProvider):
         elif not model_thinks_by_default(self._model):
             params["max_tokens"] = 8192
         elif model_rejects_disabled_thinking(self._model):
-            # Opus 5.5, Sonnet 5.5 and Fable/Mythos think unconditionally and 400 on an
-            # explicit disable, so
-            # leave the parameter out and give max_tokens room for thinking plus reply.
-            params["max_tokens"] = min(16000, max_output_tokens_for_claude_model(self._model))
+            # Opus/Sonnet 5.5 and 5.6 and Fable/Mythos think unconditionally and 400 on an
+            # explicit disable, so leave the parameter out and give max_tokens room for
+            # thinking plus reply.
+            params["max_tokens"] = self._thinking_max_tokens()
         else:
             # Opus 5 / Sonnet 5 / Haiku 5.5 think when "thinking" is omitted, so turning it off
             # has to be explicit.
@@ -227,7 +239,9 @@ class AnthropicProvider(LLMProvider):
         self, params: dict[str, Any], emit: EmitFn, should_abort: AbortFn
     ) -> tuple[Any, bool] | None:
         retry = {k: v for k, v in params.items() if k != "thinking"}
-        retry["max_tokens"] = 8192
+        # Where leaving "thinking" out does not stop the thinking, the reply still needs the room.
+        if not model_thinks_by_default(self._model):
+            retry["max_tokens"] = 8192
         if "temperature" in retry:
             retry["temperature"] = self._temperature
         try:
@@ -240,6 +254,8 @@ class AnthropicProvider(LLMProvider):
                             streamed=streamed)
         if result.stop_reason == "refusal":
             result.refusal = _refusal_text(getattr(msg, "stop_details", None))
+        ordered: list[dict[str, Any]] = []
+        has_thinking = False
         for block in msg.content:
             btype = getattr(block, "type", None)
             if btype == "text":
@@ -248,6 +264,7 @@ class AnthropicProvider(LLMProvider):
                 bd = _block_to_api_dict(block)
                 if bd:
                     result.assistant_blocks.append(bd)
+                    ordered.append(bd)
             elif btype in ("thinking", "redacted_thinking"):
                 if not streamed:
                     if btype == "thinking":
@@ -258,16 +275,19 @@ class AnthropicProvider(LLMProvider):
                         emit("assistant_thinking", {"text": "[redacted thinking block]"})
                 bd = _block_to_api_dict(block)
                 if bd:
-                    result.thinking_blocks.append(bd)
+                    ordered.append(bd)
+                    has_thinking = True
             elif btype == "tool_use":
                 tid = getattr(block, "id", "")
                 name = getattr(block, "name", "")
                 raw_inp = getattr(block, "input", None) or {}
                 inp = dict(raw_inp) if isinstance(raw_inp, dict) else {}
                 result.tool_calls.append(ToolCall(id=tid, name=name, input=inp))
-                result.assistant_blocks.append(
-                    {"type": "tool_use", "id": tid, "name": name, "input": inp}
-                )
+                bd = {"type": "tool_use", "id": tid, "name": name, "input": inp}
+                result.assistant_blocks.append(bd)
+                ordered.append(bd)
+        if has_thinking:
+            result.blocks_with_thinking = ordered
         return result
 
     @property
@@ -299,7 +319,10 @@ class AnthropicProvider(LLMProvider):
     ) -> str:
         params: dict[str, Any] = {
             "model": self._model,
-            "max_tokens": max_tokens,
+            # Thinking counts toward the cap where it is on by default.
+            "max_tokens": max(max_tokens, _NON_STREAMING_MAX_TOKENS)
+            if model_thinks_by_default(self._model)
+            else max_tokens,
             "system": system,
             "messages": [{"role": "user", "content": user_text}],
         }
@@ -351,8 +374,10 @@ class AnthropicProvider(LLMProvider):
         """Titles use Haiku regardless of the chat model: it is cheap and fast."""
         try:
             resp = self._client.messages.create(
-                model="claude-haiku-4-5-20251001",
+                model="claude-haiku-5-5",
                 max_tokens=30,
+                # On by default here, and it would use up the 30 tokens.
+                thinking={"type": "disabled"},
                 messages=[{"role": "user", "content": _TITLE_PROMPT + first_message[:400]}],
             )
             if resp.content:
@@ -396,6 +421,7 @@ class AnthropicProvider(LLMProvider):
                 "Extended thinking requires client.messages.stream(); "
                 "this Anthropic SDK has no streaming Messages API."
             )
+        params = {**params, "max_tokens": min(params["max_tokens"], _NON_STREAMING_MAX_TOKENS)}
         msg = messages_create_with_backoff(self._client, emit, params, should_abort=should_abort)
         return msg, False
 
