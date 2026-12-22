@@ -1,5 +1,34 @@
 # Changelog
 
+## 1.4.3
+
+Claude Opus 5.6 and Sonnet 5.6, and more control over the Claude Code backend.
+
+### Claude Opus 5.6 and Sonnet 5.6
+
+- The Anthropic provider now defaults to Claude Opus 5.6 (`claude-opus-5-6`), and Sonnet 5.6
+  is in the model list. A model you set yourself is left alone. Opus 5.6 needs 30-day data
+  retention: an API organization with zero data retention should stay on `claude-opus-5-5`.
+- These models refuse a request, on every account, when anything before a thinking block has
+  changed. RawView broke that in three ways besides the one fixed in 1.4.1: it moved
+  thinking written between text and tool calls to the front of the turn, it changed the
+  system prompt mid-chat when the batch queue moved on, and it replayed old thinking in a
+  reopened chat. The order is now kept, and in the other two cases the old thinking blocks
+  are dropped.
+- With extended thinking on, the feed shows thinking summaries again on Claude 5 models, and
+  the notes newer ones write between tool calls. The API leaves both empty unless asked.
+- The output limit for turns with thinking goes from 16,000 to 64,000 tokens (or the model's
+  own maximum), so a long turn at high effort is not cut off.
+- Chat titles come from Haiku 5.5, which costs a tenth of Haiku 4.5.
+
+### Claude Code backend
+
+- Model is now a list with Opus 5.6 and Sonnet 5.6 in it; any other ID can still be typed.
+- New Effort setting. Left alone, Claude Code uses its own.
+- Changing the model or the path to `claude` now counts from the next message. It used to be
+  ignored until RawView was restarted.
+- The Agent dock shows the model Claude Code is really running.
+
 ## 1.4.2
 
 A triage view for a first look at a sample (overview, IOCs, crypto constants), Ghidra 12.2,
